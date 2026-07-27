@@ -79,7 +79,8 @@ function detectScript(name: string): string | null {
   return null;
 }
 
-function isValidEmailShape(email: string): boolean {
+/** Exported for reuse anywhere else an email needs the same practical (not RFC 5322) shape check -- e.g. org invites. */
+export function isValidEmailShape(email: string): boolean {
   if (!EMAIL_PATTERN.test(email)) return false;
   if (email.includes("..")) return false;
   return true;
