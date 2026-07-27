@@ -5,7 +5,6 @@ import { ulid } from "ulid";
 const id = () => text("id").primaryKey().$defaultFn(() => ulid());
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 
-export const userRoleEnum = pgEnum("user_role", ["organizer", "participant"]);
 export const deliveryStatusEnum = pgEnum("delivery_status", [
   "QUEUED",
   "SENDING",
@@ -32,7 +31,6 @@ export const user = pgTable(
     id: id(),
     email: text("email").notNull(),
     name: text("name"),
-    role: userRoleEnum("role").notNull().default("participant"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("user_email_unique_idx").on(sql`lower(${t.email})`)]

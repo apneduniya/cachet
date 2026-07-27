@@ -30,7 +30,7 @@ describeIfDb("generateCertificatesBatch (live Postgres + local storage)", () => 
 
     orgName = `Test Club ${Math.random()}`;
     const [org] = await db.insert(organization).values({ name: orgName, slug: `club-${Math.random()}` }).returning();
-    const [organizer] = await db.insert(user).values({ email: `org-${Math.random()}@example.edu`, role: "organizer" }).returning();
+    const [organizer] = await db.insert(user).values({ email: `org-${Math.random()}@example.edu` }).returning();
 
     const storage = getObjectStorage();
     const templateKey = `templates/test-${Math.random()}.png`;

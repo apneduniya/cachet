@@ -30,7 +30,7 @@ describeIfDb("createPostgresDeliveryRepository (live Postgres)", () => {
 
   async function seedOneDelivery(overrides: { participantEmail?: string } = {}) {
     const [org] = await db.insert(organization).values({ name: "Test Club", slug: `club-${Date.now()}-${Math.random()}` }).returning();
-    const [organizer] = await db.insert(user).values({ email: `organizer-${Math.random()}@example.edu`, role: "organizer" }).returning();
+    const [organizer] = await db.insert(user).values({ email: `organizer-${Math.random()}@example.edu` }).returning();
     const [evt] = await db
       .insert(event)
       .values({ organizationId: org.id, createdByUserId: organizer.id, name: "HackSprint 2026", slug: `evt-${Date.now()}-${Math.random()}` })

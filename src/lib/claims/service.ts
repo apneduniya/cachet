@@ -46,7 +46,7 @@ export async function verifyClaimToken(rawToken: string): Promise<VerifiedClaim 
     .from(user)
     .where(sql`lower(${user.email}) = ${email}`)
     .limit(1);
-  const userRow = existingUser ?? (await db.insert(user).values({ email, role: "participant" }).returning())[0];
+  const userRow = existingUser ?? (await db.insert(user).values({ email }).returning())[0];
 
   const unclaimed = await db
     .select({ id: participant.id })
