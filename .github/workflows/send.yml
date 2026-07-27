@@ -1,0 +1,49 @@
+name: Send certificates
+
+on:
+  workflow_dispatch:
+    inputs:
+      event_id:
+        description: "Restrict this run to one event's queue (leave blank to drain everything queued)"
+        required: false
+        type: string
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - run: bun install --frozen-lockfile
+
+      - name: Run worker
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          APP_BASE_URL: ${{ secrets.APP_BASE_URL }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          ORG_NAME: ${{ secrets.ORG_NAME }}
+          ORG_SLUG: ${{ secrets.ORG_SLUG }}
+          STORAGE_PROVIDER: ${{ secrets.STORAGE_PROVIDER }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          MAIL_PROVIDER: ${{ secrets.MAIL_PROVIDER }}
+          MAIL_FROM_EMAIL: ${{ secrets.MAIL_FROM_EMAIL }}
+          MAIL_FROM_NAME: ${{ secrets.MAIL_FROM_NAME }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          SES_SANDBOX: ${{ secrets.SES_SANDBOX }}
+        run: |
+          if [ -n "${{ inputs.event_id }}" ]; then
+            bun scripts/worker.ts --event "${{ inputs.event_id }}"
+          else
+            bun scripts/worker.ts
+          fi

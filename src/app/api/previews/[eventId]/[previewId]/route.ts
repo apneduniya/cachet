@@ -1,0 +1,17 @@
+import { NextResponse } from "next/server";
+import { withOrganizerSession } from "../../../../../lib/auth/requireOrganizer";
+import { getObjectStorage } from "../../../../../lib/storage";
+
+export async function GET(_request: Request, { params }: { params: Promise<{ eventId: string; previewId: string }> }) {
+  return withOrganizerSession(async () => {
+    const { eventId, previewId } = await params;
+    try {
+      const bytes = await getObjectStorage().getObject(`previews/${eventId}/${previewId}.pdf`);
+      return new NextResponse(Buffer.from(bytes), {
+        headers: { "content-type": "application/pdf", "content-disposition": "inline; filename=\"preview.pdf\"" },
+      });
+    } catch {
+      return NextResponse.json({ error: "Preview not found or expired" }, { status: 404 });
+    }
+  });
+}
