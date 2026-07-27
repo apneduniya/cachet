@@ -7,10 +7,17 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 
 type CookieStore = Awaited<ReturnType<typeof cookies>>;
 
+/**
+ * Deliberately just identity, no role and no org/membership info. This JWT is
+ * stateless with a 30-day TTL and never re-checked against the DB -- baking a
+ * role or membership snapshot in here would mean someone demoted or removed
+ * from an org keeps their old access for up to 30 days. Every org-scoped
+ * action instead does a live per-request lookup against the `membership`
+ * table (see withOrgMembership) so revocation is immediate.
+ */
 export interface SessionPayload {
   userId: string;
   email: string;
-  role: "organizer" | "participant";
 }
 
 function getSecretKey(): Uint8Array {
@@ -31,8 +38,7 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
   try {
     const { payload } = await jwtVerify(token, getSecretKey());
     if (typeof payload.userId !== "string" || typeof payload.email !== "string") return null;
-    if (payload.role !== "organizer" && payload.role !== "participant") return null;
-    return { userId: payload.userId, email: payload.email, role: payload.role };
+    return { userId: payload.userId, email: payload.email };
   } catch {
     return null; // expired, tampered, or malformed -- all treated as "not logged in"
   }

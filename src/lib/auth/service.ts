@@ -8,21 +8,12 @@ import { MagicLinkEmail } from "../../emails/MagicLinkEmail";
 import { generateMagicToken, hashToken, LOGIN_TOKEN_TTL_MINUTES } from "./magicToken";
 import { createSessionToken, type SessionPayload } from "./session";
 
-function isAllowlistedOrganizer(email: string): boolean {
-  const allowlist = (process.env.ORGANIZER_ALLOWLIST ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  return allowlist.includes(email.toLowerCase());
-}
-
 /**
  * Always succeeds from the caller's point of view, whether or not the email
  * is real — avoids leaking which addresses have accounts. Organizer status
- * is decided by ORGANIZER_ALLOWLIST, not by anything the caller can
- * influence, and is re-checked on every login (not just first) -- someone
- * added to the allowlist after already having a participant-role account
- * would otherwise keep logging in as a participant forever, silently.
+ * is no longer decided here at all -- it's purely a live membership lookup
+ * now (see withOrgMembership), so this only needs to get-or-create the user
+ * row by email, nothing role-related.
  */
 export async function requestLoginLink(rawEmail: string): Promise<void> {
   const email = rawEmail.trim().toLowerCase();
@@ -35,13 +26,7 @@ export async function requestLoginLink(rawEmail: string): Promise<void> {
     .where(sql`lower(${user.email}) = ${email}`)
     .limit(1);
 
-  const shouldBeOrganizer = isAllowlistedOrganizer(email);
-  let userRow = existing[0];
-  if (!userRow) {
-    userRow = (await db.insert(user).values({ email, role: shouldBeOrganizer ? "organizer" : "participant" }).returning())[0];
-  } else if (shouldBeOrganizer && userRow.role !== "organizer") {
-    [userRow] = await db.update(user).set({ role: "organizer" }).where(eq(user.id, userRow.id)).returning();
-  }
+  const userRow = existing[0] ?? (await db.insert(user).values({ email }).returning())[0];
 
   const { raw, hash } = generateMagicToken();
   const expiresAt = new Date(Date.now() + LOGIN_TOKEN_TTL_MINUTES * 60 * 1000);
@@ -78,6 +63,6 @@ export async function verifyLoginToken(rawToken: string): Promise<VerifiedLogin 
     .limit(1);
   if (!userRow) return null;
 
-  const payload: SessionPayload = { userId: userRow.id, email: userRow.email, role: userRow.role };
+  const payload: SessionPayload = { userId: userRow.id, email: userRow.email };
   return { sessionToken: await createSessionToken(payload), payload };
 }

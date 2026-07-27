@@ -64,6 +64,6 @@ export async function verifyClaimToken(rawToken: string): Promise<VerifiedClaim 
     }
   }
 
-  const payload: SessionPayload = { userId: userRow.id, email: userRow.email, role: userRow.role };
+  const payload: SessionPayload = { userId: userRow.id, email: userRow.email };
   return { sessionToken: await createSessionToken(payload), payload, newlyClaimedCount };
 }

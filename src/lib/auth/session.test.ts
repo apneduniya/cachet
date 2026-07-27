@@ -7,13 +7,13 @@ beforeEach(() => {
 
 describe("session token", () => {
   it("round-trips a valid payload", async () => {
-    const token = await createSessionToken({ userId: "u1", email: "alice@example.edu", role: "organizer" });
+    const token = await createSessionToken({ userId: "u1", email: "alice@example.edu" });
     const verified = await verifySessionToken(token);
-    expect(verified).toEqual({ userId: "u1", email: "alice@example.edu", role: "organizer" });
+    expect(verified).toEqual({ userId: "u1", email: "alice@example.edu" });
   });
 
   it("rejects a tampered token", async () => {
-    const token = await createSessionToken({ userId: "u1", email: "alice@example.edu", role: "participant" });
+    const token = await createSessionToken({ userId: "u1", email: "alice@example.edu" });
     const tampered = token.slice(0, -4) + "abcd";
     expect(await verifySessionToken(tampered)).toBeNull();
   });
@@ -23,7 +23,7 @@ describe("session token", () => {
   });
 
   it("rejects a token signed with a different secret", async () => {
-    const token = await createSessionToken({ userId: "u1", email: "a@b.com", role: "organizer" });
+    const token = await createSessionToken({ userId: "u1", email: "a@b.com" });
     process.env.SESSION_SECRET = "a-completely-different-secret-value-here";
     expect(await verifySessionToken(token)).toBeNull();
   });
