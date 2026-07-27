@@ -15,6 +15,13 @@
       "when": 1785106679696,
       "tag": "0001_curved_excalibur",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1785117080437,
+      "tag": "0002_square_lockjaw",
+      "breakpoints": true
     }
   ]
 }

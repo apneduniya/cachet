@@ -15,6 +15,7 @@ export const deliveryStatusEnum = pgEnum("delivery_status", [
   "REVIEW",
 ]);
 export const magicTokenPurposeEnum = pgEnum("magic_token_purpose", ["login", "claim"]);
+export const membershipRoleEnum = pgEnum("membership_role", ["member", "organizer"]);
 
 export const organization = pgTable("organization", {
   id: id(),
@@ -37,38 +38,47 @@ export const user = pgTable(
   (t) => [uniqueIndex("user_email_unique_idx").on(sql`lower(${t.email})`)]
 );
 
-export const event = pgTable("event", {
-  id: id(),
-  organizationId: text("organization_id")
-    .notNull()
-    .references(() => organization.id, { onDelete: "cascade" }),
-  createdByUserId: text("created_by_user_id")
-    .notNull()
-    .references(() => user.id),
-  name: text("name").notNull(),
-  slug: text("slug").notNull().unique(),
-  /** R2 object key for the uploaded certificate template image. Null until uploaded. */
-  templateImageKey: text("template_image_key"),
-  templatePageWidthPt: integer("template_page_width_pt"),
-  templatePageHeightPt: integer("template_page_height_pt"),
-  /**
-   * Field placements in PDF-point space (already converted from the editor's
-   * DOM space via lib/pdf/coordinates.ts at save time — never store raw DOM
-   * coordinates here).
-   */
-  templateFields: jsonb("template_fields").notNull().default(sql`'[]'::jsonb`),
-  /**
-   * Set every time a dry run completes; cleared whenever the template image,
-   * field placement, or participant list changes. Approval requires this to
-   * be set, so an organizer can never approve a preview that doesn't reflect
-   * the current template/fields/participants.
-   */
-  lastDryRunAt: timestamp("last_dry_run_at", { withTimezone: true }),
-  /** Gate: bulk generation is blocked until an organizer approves a dry run. Cleared by the same changes that clear lastDryRunAt. */
-  dryRunApprovedAt: timestamp("dry_run_approved_at", { withTimezone: true }),
-  dryRunApprovedByUserId: text("dry_run_approved_by_user_id").references(() => user.id),
-  createdAt: createdAt(),
-});
+export const event = pgTable(
+  "event",
+  {
+    id: id(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    createdByUserId: text("created_by_user_id")
+      .notNull()
+      .references(() => user.id),
+    name: text("name").notNull(),
+    // Not globally unique -- unique per organization instead (see the index
+    // below). Two different orgs sharing one deployment must each be able to
+    // use e.g. "hacksprint-2026" without colliding. Never used for
+    // lookup/routing today (that's always event.id); kept for a possible
+    // future slug-keyed public page.
+    slug: text("slug").notNull(),
+    /** R2 object key for the uploaded certificate template image. Null until uploaded. */
+    templateImageKey: text("template_image_key"),
+    templatePageWidthPt: integer("template_page_width_pt"),
+    templatePageHeightPt: integer("template_page_height_pt"),
+    /**
+     * Field placements in PDF-point space (already converted from the editor's
+     * DOM space via lib/pdf/coordinates.ts at save time — never store raw DOM
+     * coordinates here).
+     */
+    templateFields: jsonb("template_fields").notNull().default(sql`'[]'::jsonb`),
+    /**
+     * Set every time a dry run completes; cleared whenever the template image,
+     * field placement, or participant list changes. Approval requires this to
+     * be set, so an organizer can never approve a preview that doesn't reflect
+     * the current template/fields/participants.
+     */
+    lastDryRunAt: timestamp("last_dry_run_at", { withTimezone: true }),
+    /** Gate: bulk generation is blocked until an organizer approves a dry run. Cleared by the same changes that clear lastDryRunAt. */
+    dryRunApprovedAt: timestamp("dry_run_approved_at", { withTimezone: true }),
+    dryRunApprovedByUserId: text("dry_run_approved_by_user_id").references(() => user.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("event_org_slug_unique_idx").on(t.organizationId, t.slug)]
+);
 
 export const stamp = pgTable(
   "stamp",
@@ -192,4 +202,67 @@ export const magicToken = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("magic_token_email_idx").on(t.email)]
+);
+
+/**
+ * One row per (org, user) -- a user can belong to many orgs, an org has many
+ * members. This is the thing that actually authorizes org-scoped actions now;
+ * see withOrgMembership. `role` is updated in place on promote/demote, never
+ * a second row for the same (org, user) pair.
+ */
+export const membership = pgTable(
+  "membership",
+  {
+    id: id(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    role: membershipRoleEnum("role").notNull(),
+    /** Who invited this member, if anyone (null for an org's founding member, who joined by creating it). */
+    invitedByUserId: text("invited_by_user_id").references(() => user.id),
+    createdAt: createdAt(),
+  },
+  (t) => [unique("membership_org_user_unique").on(t.organizationId, t.userId)]
+);
+
+/**
+ * Pending/accepted/revoked email invite to join an org. Reuses the
+ * generateMagicToken/hashToken helpers from lib/auth/magicToken.ts (same
+ * random-bytes-then-SHA-256 pattern as login/claim tokens) but gets its own
+ * table rather than folding into `magicToken`, since invites need a richer
+ * lifecycle -- list pending, resend, revoke -- that table isn't shaped for.
+ */
+export const organizationInvite = pgTable(
+  "organization_invite",
+  {
+    id: id(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    /** Role granted to the invitee on acceptance. */
+    role: membershipRoleEnum("role").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    invitedByUserId: text("invited_by_user_id")
+      .notNull()
+      .references(() => user.id),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // Load-bearing, not decorative: makes two concurrent first-time invites
+    // to the same email race-safe. A plain check-then-insert (the pattern
+    // used elsewhere in this codebase, e.g. upsertParticipants) only protects
+    // the *update* path on re-invite -- both racers landing on the same
+    // existing row -- not the very first insert, where two racers see no
+    // existing row and would otherwise both insert.
+    uniqueIndex("organization_invite_pending_unique")
+      .on(t.organizationId, sql`lower(${t.email})`)
+      .where(sql`${t.acceptedAt} IS NULL AND ${t.revokedAt} IS NULL`),
+  ]
 );
