@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-export function LoginForm() {
+export function LoginForm({ next }: { next?: string }) {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<"idle" | "submitting" | "sent">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -15,7 +15,7 @@ export function LoginForm() {
       const res = await fetch("/api/auth/request-link", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, next }),
       });
       if (!res.ok) throw new Error(`Request failed (status ${res.status}). Please try again.`);
       setStatus("sent");

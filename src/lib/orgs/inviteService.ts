@@ -64,7 +64,7 @@ export async function createOrgInvite(
   email: string,
   role: MembershipRole,
   invitedByUserId: string
-): Promise<void> {
+): Promise<{ sent: boolean }> {
   const normalizedEmail = email.trim().toLowerCase();
 
   const [org] = await db.select().from(organization).where(eq(organization.id, organizationId)).limit(1);
@@ -104,7 +104,10 @@ export async function createOrgInvite(
 
   if (existingInvite) {
     const msSinceLastSent = Date.now() - existingInvite.createdAt.getTime();
-    if (msSinceLastSent < RESEND_COOLDOWN_MINUTES * 60 * 1000) return; // see RESEND_COOLDOWN_MINUTES's own comment for why this is a no-op, not a throw
+    // see RESEND_COOLDOWN_MINUTES's own comment for why this is a no-op, not
+    // a throw -- `sent: false` lets the caller tell a real send apart from
+    // this, instead of the UI reporting "Invite sent." either way.
+    if (msSinceLastSent < RESEND_COOLDOWN_MINUTES * 60 * 1000) return { sent: false };
 
     // createdAt doubles as "last sent at" here, refreshed on every allowed
     // resend -- see RESEND_COOLDOWN_MINUTES's own comment for why.
@@ -151,6 +154,7 @@ export async function createOrgInvite(
     html,
     text,
   });
+  return { sent: true };
 }
 
 export type AcceptInviteResult =

@@ -3,9 +3,9 @@ import { LoginForm } from "./LoginForm";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; next?: string }>;
 }) {
-  const { error } = await searchParams;
+  const { error, next } = await searchParams;
 
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-6 px-4">
@@ -18,7 +18,7 @@ export default async function LoginPage({
           {error === "invalid_or_expired" ? "That link is invalid or has expired. Request a new one." : "Something went wrong. Try again."}
         </p>
       )}
-      <LoginForm />
+      <LoginForm next={next} />
     </main>
   );
 }

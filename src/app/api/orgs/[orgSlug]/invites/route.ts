@@ -39,13 +39,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       );
     }
 
+    let sent: boolean;
     try {
-      await createOrgInvite(db, org.id, email, role, session.userId);
+      ({ sent } = await createOrgInvite(db, org.id, email, role, session.userId));
     } catch (err) {
       if (err instanceof AlreadyMemberError) return NextResponse.json({ error: err.message }, { status: 409 });
       throw err;
     }
 
-    return NextResponse.json({ ok: true }, { status: 201 });
+    return NextResponse.json({ ok: true, sent }, { status: 201 });
   });
 }

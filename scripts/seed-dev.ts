@@ -17,8 +17,17 @@ import { pxToPt } from "../src/lib/pdf/imageDimensions";
 import { getObjectStorage } from "../src/lib/storage";
 import { makeSolidColorPng } from "../src/lib/testing/pngFixture";
 
+// Precedence must be: shell env > .env.local > .env (matches Next.js's own
+// convention). dotenv's `override` flag is all-or-nothing per call, so it
+// can't express that 3-way ordering directly -- loading .env.local with
+// override:true would also stomp on anything the shell already set. Snapshot
+// what the shell provided before loading either file, then restore it
+// afterward, so a shell-level override (e.g. a different DATABASE_URL for
+// local testing) always wins over both files.
+const shellEnv = { ...process.env };
 dotenv.config({ path: ".env" });
 dotenv.config({ path: ".env.local", override: true });
+Object.assign(process.env, shellEnv);
 
 const SAMPLE_CSV = `Name,Email
 Alice Fernandes,alice.fernandes@example.edu

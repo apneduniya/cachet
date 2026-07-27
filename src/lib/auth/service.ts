@@ -15,7 +15,7 @@ import { createSessionToken, type SessionPayload } from "./session";
  * now (see withOrgMembership), so this only needs to get-or-create the user
  * row by email, nothing role-related.
  */
-export async function requestLoginLink(rawEmail: string): Promise<void> {
+export async function requestLoginLink(rawEmail: string, next?: string): Promise<void> {
   const email = rawEmail.trim().toLowerCase();
   if (!email) return;
 
@@ -32,7 +32,12 @@ export async function requestLoginLink(rawEmail: string): Promise<void> {
   const expiresAt = new Date(Date.now() + LOGIN_TOKEN_TTL_MINUTES * 60 * 1000);
   await db.insert(magicToken).values({ tokenHash: hash, email, purpose: "login", expiresAt });
 
-  const loginUrl = `${requireEnv("APP_BASE_URL")}/api/auth/verify?token=${encodeURIComponent(raw)}`;
+  // `next` is echoed back into the verify link so a login triggered from a
+  // deep link (e.g. /orgs/x/members) can return there instead of the generic
+  // post-login default -- verify/route.ts is what actually validates it's a
+  // safe same-origin path before ever redirecting to it, so no validation
+  // needed here.
+  const loginUrl = `${requireEnv("APP_BASE_URL")}/api/auth/verify?token=${encodeURIComponent(raw)}${next ? `&next=${encodeURIComponent(next)}` : ""}`;
   const { html, text } = await renderEmail(MagicLinkEmail({ loginUrl, expiresInMinutes: LOGIN_TOKEN_TTL_MINUTES }));
 
   const provider = getMailProviderFromEnv();

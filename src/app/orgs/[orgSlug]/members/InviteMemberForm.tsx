@@ -10,6 +10,7 @@ export function InviteMemberForm({ orgSlug }: { orgSlug: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  const [wasNoOp, setWasNoOp] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -22,7 +23,7 @@ export function InviteMemberForm({ orgSlug }: { orgSlug: string }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, role }),
       });
-      let body: { error?: string };
+      let body: { error?: string; sent?: boolean };
       try {
         body = await res.json();
       } catch {
@@ -31,6 +32,7 @@ export function InviteMemberForm({ orgSlug }: { orgSlug: string }) {
       if (!res.ok) throw new Error(body.error ?? "Failed to send invite");
       setEmail("");
       setSent(true);
+      setWasNoOp(body.sent === false); // resent within the cooldown -- see inviteService.ts's RESEND_COOLDOWN_MINUTES
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send invite");
@@ -49,6 +51,7 @@ export function InviteMemberForm({ orgSlug }: { orgSlug: string }) {
         onChange={(e) => {
           setEmail(e.target.value);
           setSent(false);
+          setWasNoOp(false);
         }}
         className="flex-1 rounded-md border border-gray-300 px-3 py-2 text-sm"
       />
@@ -68,7 +71,10 @@ export function InviteMemberForm({ orgSlug }: { orgSlug: string }) {
         Invite
       </button>
       {error && <p className="text-sm text-red-600">{error}</p>}
-      {sent && !error && <p className="text-sm text-green-700">Invite sent.</p>}
+      {sent && !error && wasNoOp && (
+        <p className="text-sm text-amber-700">Already invited moments ago — the existing link is still valid.</p>
+      )}
+      {sent && !error && !wasNoOp && <p className="text-sm text-green-700">Invite sent.</p>}
     </form>
   );
 }
