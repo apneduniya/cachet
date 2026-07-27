@@ -2,9 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { pdfFontSizeToDom, pdfToDom } from "../../../lib/pdf/coordinates";
-import { FONT_CHOICES, type FontChoice } from "../../../lib/pdf/fonts";
-import { ptToPx } from "../../../lib/pdf/imageDimensions";
+import { pdfFontSizeToDom, pdfToDom } from "../../../../../lib/pdf/coordinates";
+import { FONT_CHOICES, type FontChoice } from "../../../../../lib/pdf/fonts";
+import { ptToPx } from "../../../../../lib/pdf/imageDimensions";
 import type { StoredField } from "./page";
 
 interface Props {

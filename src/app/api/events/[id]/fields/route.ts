@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 import { getDb } from "../../../../../db";
 import { event } from "../../../../../db/schema";
-import { withOrganizerSession } from "../../../../../lib/auth/requireOrganizer";
+import { withOrgMembership } from "../../../../../lib/auth/requireMembership";
 import { domFontSizeToPdf, domLengthToPdf, domToPdf } from "../../../../../lib/pdf/coordinates";
 import { isStandardFont } from "../../../../../lib/pdf/fonts";
 import type { TemplateField } from "../../../../../lib/pdf/generate";
@@ -18,12 +18,14 @@ interface DomFieldInput {
 }
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  return withOrganizerSession(async () => {
-    const { id: eventId } = await params;
+  const { id: eventId } = await params;
+  return withOrgMembership(eventId, "organizer", async () => {
     const db = getDb();
+    // withOrgMembership already confirmed this event exists and belongs to
+    // the caller's org -- this lookup is for the actual page dimensions, not
+    // an existence check.
     const [evt] = await db.select().from(event).where(eq(event.id, eventId)).limit(1);
-    if (!evt) return NextResponse.json({ error: "Event not found" }, { status: 404 });
-    if (!evt.templatePageWidthPt || !evt.templatePageHeightPt) {
+    if (!evt || !evt.templatePageWidthPt || !evt.templatePageHeightPt) {
       return NextResponse.json({ error: "Upload a template image before placing fields" }, { status: 400 });
     }
 

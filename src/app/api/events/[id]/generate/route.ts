@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getDb } from "../../../../../db";
-import { withOrganizerSession } from "../../../../../lib/auth/requireOrganizer";
+import { withOrgMembership } from "../../../../../lib/auth/requireMembership";
 import { countPending, DryRunNotApprovedError, generateCertificatesBatch } from "../../../../../lib/certificates/generate";
 
 // One chunk per HTTP call, not the whole event -- Vercel Hobby functions
@@ -9,8 +9,8 @@ import { countPending, DryRunNotApprovedError, generateCertificatesBatch } from 
 const CHUNK_SIZE = 20;
 
 export async function POST(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  return withOrganizerSession(async () => {
-    const { id: eventId } = await params;
+  const { id: eventId } = await params;
+  return withOrgMembership(eventId, "organizer", async () => {
     const db = getDb();
 
     try {

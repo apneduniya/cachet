@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
+import { withOrgMembership } from "../../../../../lib/auth/requireMembership";
 import { getDb } from "../../../../../db";
-import { withOrganizerSession } from "../../../../../lib/auth/requireOrganizer";
 import { generateDryRunSamples } from "../../../../../lib/certificates/dryRun";
 import { DryRunReviewEmail } from "../../../../../emails/DryRunReviewEmail";
 import { requireEnv } from "../../../../../lib/env";
@@ -8,8 +8,8 @@ import { getMailProviderFromEnv } from "../../../../../lib/mail";
 import { renderEmail } from "../../../../../lib/mail/render";
 
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withOrganizerSession(async (session) => {
-    const { id: eventId } = await params;
+  const { id: eventId } = await params;
+  return withOrgMembership(eventId, "organizer", async (session) => {
     const db = getDb();
 
     let result;

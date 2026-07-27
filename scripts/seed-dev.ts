@@ -8,10 +8,9 @@
  * Not part of the app itself -- a throwaway convenience script.
  */
 import dotenv from "dotenv";
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "../src/db";
-import { event, user } from "../src/db/schema";
-import { getOrCreateDefaultOrganization } from "../src/lib/org";
+import { event, membership, organization, user } from "../src/db/schema";
 import { upsertParticipants } from "../src/lib/participants/upsert";
 import { validateCsv } from "../src/lib/csv/validate";
 import { pxToPt } from "../src/lib/pdf/imageDimensions";
@@ -30,7 +29,6 @@ Carol Diaz,carol.diaz@example.edu
 
 async function main() {
   const db = getDb();
-  const org = await getOrCreateDefaultOrganization(db);
 
   const allowlist = (process.env.ORGANIZER_ALLOWLIST ?? "").split(",").map((e) => e.trim()).filter(Boolean);
   const organizerEmail = allowlist[0];
@@ -41,7 +39,26 @@ async function main() {
     .from(user)
     .where(sql`lower(${user.email}) = ${organizerEmail.toLowerCase()}`)
     .limit(1);
-  const organizer = existingOrganizer ?? (await db.insert(user).values({ email: organizerEmail, role: "organizer" }).returning())[0];
+  const organizer = existingOrganizer ?? (await db.insert(user).values({ email: organizerEmail }).returning())[0];
+
+  // ORG_NAME/ORG_SLUG are optional here (dev-seed convenience defaults only --
+  // the app itself no longer has a single default org, see the /orgs
+  // self-service flow). Get-or-create so re-running the seed script is safe.
+  const orgName = process.env.ORG_NAME ?? "Seeded Dev Org";
+  const orgSlug = process.env.ORG_SLUG ?? "seeded-dev-org";
+  let [org] = await db.select().from(organization).where(eq(organization.slug, orgSlug)).limit(1);
+  if (!org) {
+    [org] = await db.insert(organization).values({ name: orgName, slug: orgSlug }).returning();
+  }
+
+  const [existingMembership] = await db
+    .select({ id: membership.id })
+    .from(membership)
+    .where(and(eq(membership.organizationId, org.id), eq(membership.userId, organizer.id)))
+    .limit(1);
+  if (!existingMembership) {
+    await db.insert(membership).values({ organizationId: org.id, userId: organizer.id, role: "organizer" });
+  }
 
   const widthPx = 1000;
   const heightPx = 700;
@@ -79,7 +96,7 @@ async function main() {
   console.log(`Organizer: ${organizer.email}`);
   console.log(`Participants: +${summary.inserted} inserted, ${summary.updated} updated`);
   console.log(`Non-Latin-name warning surfaced during validation: ${parsed.issues.some((i) => i.code === "NON_LATIN_NAME")}`);
-  console.log(`\nOpen: ${process.env.APP_BASE_URL}/events/${evt.id}`);
+  console.log(`\nOpen: ${process.env.APP_BASE_URL}/orgs/${org.slug}/events/${evt.id}`);
 }
 
 main()

@@ -2,11 +2,11 @@ import { eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "../../../../../db";
 import { certificate, delivery, generationSkip, participant } from "../../../../../db/schema";
-import { withOrganizerSession } from "../../../../../lib/auth/requireOrganizer";
+import { withOrgMembership } from "../../../../../lib/auth/requireMembership";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withOrganizerSession(async () => {
-    const { id: eventId } = await params;
+  const { id: eventId } = await params;
+  return withOrgMembership(eventId, "member", async () => {
     const db = getDb();
 
     const rows = await db

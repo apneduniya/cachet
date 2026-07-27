@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { ulid } from "ulid";
 import { getDb } from "../../../../../db";
 import { event } from "../../../../../db/schema";
-import { withOrganizerSession } from "../../../../../lib/auth/requireOrganizer";
+import { withOrgMembership } from "../../../../../lib/auth/requireMembership";
 import { convertImageToPng, looksLikeHeic } from "../../../../../lib/pdf/imageConversion";
 import { pxToPt } from "../../../../../lib/pdf/imageDimensions";
 import { getObjectStorage } from "../../../../../lib/storage";
@@ -11,11 +11,9 @@ import { getObjectStorage } from "../../../../../lib/storage";
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB -- comfortably above any real certificate template
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  return withOrganizerSession(async () => {
-    const { id: eventId } = await params;
+  const { id: eventId } = await params;
+  return withOrgMembership(eventId, "organizer", async () => {
     const db = getDb();
-    const [evt] = await db.select().from(event).where(eq(event.id, eventId)).limit(1);
-    if (!evt) return NextResponse.json({ error: "Event not found" }, { status: 404 });
 
     const formData = await request.formData();
     const file = formData.get("image");

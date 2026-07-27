@@ -2,13 +2,13 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "../../../../../db";
 import { event } from "../../../../../db/schema";
-import { withOrganizerSession } from "../../../../../lib/auth/requireOrganizer";
+import { withOrgMembership } from "../../../../../lib/auth/requireMembership";
 import { inferTemplateFormat, templateFormatToContentType } from "../../../../../lib/pdf/templateFormat";
 import { getObjectStorage } from "../../../../../lib/storage";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return withOrganizerSession(async () => {
-    const { id: eventId } = await params;
+  const { id: eventId } = await params;
+  return withOrgMembership(eventId, "member", async () => {
     const db = getDb();
     const [evt] = await db.select({ templateImageKey: event.templateImageKey }).from(event).where(eq(event.id, eventId)).limit(1);
     if (!evt?.templateImageKey) return NextResponse.json({ error: "No template uploaded" }, { status: 404 });
