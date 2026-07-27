@@ -1,16 +1,18 @@
 import { and, eq } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
-import { DatabaseError } from "pg-protocol";
-import { getDb } from "../../../db";
+import { getDb, isUniqueViolation } from "../../../db";
 import { event, organization } from "../../../db/schema";
 import { assertOrgMembership, withSession } from "../../../lib/auth/requireMembership";
 import { slugify } from "../../../lib/slugify";
 
 // A same-name double-submit (or two organizers) in the same org can still
-// race past the "slug free" check below before either insert commits --
-// this bounds how many times we retry the next suffix against the real
-// unique-violation before giving up, rather than 500ing on the first collision.
-const MAX_SLUG_INSERT_ATTEMPTS = 5;
+// race past the "slug free" check below before either insert commits -- this
+// bounds how many times we retry against the real unique-violation before
+// giving up, rather than 500ing on the first collision. Deliberately
+// separate from the slug-suffix search itself (unbounded below, same as
+// before this guard existed): an org's 6th event named "Workshop" with zero
+// concurrency must still succeed, not get mistaken for a race and rejected.
+const MAX_SLUG_INSERT_RETRIES = 5;
 
 // GET (list) had no callers anywhere in the client code -- the /orgs/[orgSlug]/events
 // page queries the DB directly as a server component, same as it always did.
@@ -36,20 +38,20 @@ export async function POST(request: NextRequest) {
     // it -- a concurrent create of the same name in this org can still
     // collide on event_org_slug_unique_idx between the check and the insert.
     // On that specific unique-violation, re-run the check from the next
-    // suffix (same attempt counter, so it never re-tries a suffix already
-    // known taken) instead of 500ing on the first collision.
+    // suffix instead of 500ing on the first collision.
     const baseSlug = slugify(name, "event");
     let slug = baseSlug;
+    let suffix = 1; // unbounded -- an org's Nth event named the same thing must always get a free slug, race or not
+    let insertRetries = 0; // bounded -- only counts genuine insert-time races, never the plain pre-existing-conflict case above
     let created: typeof event.$inferSelect | undefined;
-    for (let attempt = 1; !created; attempt++) {
+    while (!created) {
       const [conflict] = await db
         .select({ id: event.id })
         .from(event)
         .where(and(eq(event.organizationId, org.id), eq(event.slug, slug)))
         .limit(1);
       if (conflict) {
-        if (attempt >= MAX_SLUG_INSERT_ATTEMPTS) throw new Error(`Could not find a free slug for event "${name}" after ${attempt} attempts`);
-        slug = `${baseSlug}-${attempt + 1}`;
+        slug = `${baseSlug}-${++suffix}`;
         continue;
       }
       try {
@@ -58,8 +60,8 @@ export async function POST(request: NextRequest) {
           .values({ organizationId: org.id, createdByUserId: session.userId, name, slug })
           .returning();
       } catch (err) {
-        if (!(err instanceof DatabaseError && err.code === "23505") || attempt >= MAX_SLUG_INSERT_ATTEMPTS) throw err;
-        slug = `${baseSlug}-${attempt + 1}`;
+        if (!isUniqueViolation(err) || ++insertRetries >= MAX_SLUG_INSERT_RETRIES) throw err;
+        slug = `${baseSlug}-${++suffix}`;
       }
     }
 

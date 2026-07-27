@@ -1,7 +1,6 @@
 import { and, eq, gte, isNull, sql } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
-import { DatabaseError } from "pg-protocol";
-import { getDb } from "../../../db";
+import { getDb, isUniqueViolation } from "../../../db";
 import { membership, organization } from "../../../db/schema";
 import { withSession } from "../../../lib/auth/requireMembership";
 import { slugify } from "../../../lib/slugify";
@@ -79,7 +78,7 @@ export async function POST(request: NextRequest) {
       // (connection drop, deadlock, FK violation) is a genuine failure and
       // must not be reported to the user as "try another name" -- rethrow so
       // it surfaces as a 500 like any other unexpected error.
-      if (err instanceof DatabaseError && err.code === "23505") {
+      if (isUniqueViolation(err)) {
         return NextResponse.json(
           { error: "That name is already taken (or too similar to one that is) — try another." },
           { status: 409 }

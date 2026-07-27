@@ -11,6 +11,23 @@ import { renderEmail } from "../mail/render";
 
 export class AlreadyMemberError extends Error {}
 
+// Cheap insurance, not exact science: without this, a mashed "invite" button
+// or a scripted loop re-inviting the same already-pending email would send
+// unlimited emails through the shared Brevo sender -- the per-org daily cap
+// (invites/route.ts) counts by createdAt, which only a genuinely fresh
+// invite row changes; a plain re-invite is an UPDATE, so it wouldn't move
+// that count at all without this. Bumping createdAt on every allowed resend
+// is what makes it actually count against that cap.
+//
+// A resend within the window is a silent no-op, not an error: this can't be
+// told apart from the losing half of a genuine concurrent double-invite (see
+// the concurrent-first-invite race test below, which requires both racers to
+// resolve cleanly), so erroring here would reject a legitimate race, not
+// just a deliberate resend. Silently skipping also means a genuine race now
+// sends exactly one email instead of two competing ones with different
+// tokens.
+const RESEND_COOLDOWN_MINUTES = 1;
+
 export interface InvitePreview {
   organizationName: string;
   role: MembershipRole;
@@ -73,7 +90,7 @@ export async function createOrgInvite(
   const expiresAt = new Date(Date.now() + INVITE_TOKEN_TTL_MINUTES * 60 * 1000);
 
   const [existingInvite] = await db
-    .select({ id: organizationInvite.id })
+    .select({ id: organizationInvite.id, createdAt: organizationInvite.createdAt })
     .from(organizationInvite)
     .where(
       and(
@@ -86,12 +103,11 @@ export async function createOrgInvite(
     .limit(1);
 
   if (existingInvite) {
-    // createdAt is bumped on a re-invite too, not just a first invite -- the
-    // per-org daily invite cap (invites/route.ts) counts rows by createdAt,
-    // and every call here sends an email regardless of insert vs. update.
-    // Without this, repeatedly "re-inviting" the same already-pending
-    // email(s) would send unlimited emails through the shared Brevo sender
-    // without ever counting against that cap.
+    const msSinceLastSent = Date.now() - existingInvite.createdAt.getTime();
+    if (msSinceLastSent < RESEND_COOLDOWN_MINUTES * 60 * 1000) return; // see RESEND_COOLDOWN_MINUTES's own comment for why this is a no-op, not a throw
+
+    // createdAt doubles as "last sent at" here, refreshed on every allowed
+    // resend -- see RESEND_COOLDOWN_MINUTES's own comment for why.
     await db
       .update(organizationInvite)
       .set({ tokenHash: hash, role, expiresAt, invitedByUserId, createdAt: sql`now()` })
@@ -121,7 +137,7 @@ export async function createOrgInvite(
       if (!nowExisting) throw new Error(`Failed to create or find pending invite for ${normalizedEmail}`);
       await db
         .update(organizationInvite)
-        .set({ tokenHash: hash, role, expiresAt, invitedByUserId, createdAt: sql`now()` })
+        .set({ tokenHash: hash, role, expiresAt, invitedByUserId })
         .where(eq(organizationInvite.id, nowExisting.id));
     }
   }

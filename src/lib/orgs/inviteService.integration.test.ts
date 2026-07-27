@@ -45,6 +45,14 @@ describeIfDb("org invite + membership lifecycle (live Postgres)", () => {
       await createOrgInvite(db, orgId, "newperson@example.edu", "member", organizerUserId);
       const [first] = await db.select().from(organizationInvite).where(sql`${organizationInvite.organizationId} = ${orgId}`);
 
+      // Past the resend cooldown (see RESEND_COOLDOWN_MINUTES) -- this test is
+      // about the update-in-place behavior, not the cooldown, which has its
+      // own test below.
+      await db
+        .update(organizationInvite)
+        .set({ createdAt: sql`now() - interval '2 days'` })
+        .where(sql`${organizationInvite.id} = ${first.id}`);
+
       await createOrgInvite(db, orgId, "newperson@example.edu", "organizer", organizerUserId); // re-invite with a different role
 
       const rows = await db.select().from(organizationInvite).where(sql`${organizationInvite.organizationId} = ${orgId}`);
@@ -54,7 +62,19 @@ describeIfDb("org invite + membership lifecycle (live Postgres)", () => {
       expect(rows[0].tokenHash).not.toBe(first.tokenHash); // old link is dead
     });
 
-    it("re-inviting the same email bumps createdAt -- the per-org daily invite cap counts by createdAt, and every call sends an email", async () => {
+    it("silently no-ops a resend within the cooldown window instead of updating or erroring", async () => {
+      await createOrgInvite(db, orgId, "newperson@example.edu", "member", organizerUserId);
+      const [first] = await db.select().from(organizationInvite).where(sql`${organizationInvite.organizationId} = ${orgId}`);
+
+      await createOrgInvite(db, orgId, "newperson@example.edu", "organizer", organizerUserId); // resend, moments later
+
+      const [row] = await db.select().from(organizationInvite).where(sql`${organizationInvite.organizationId} = ${orgId}`);
+      expect(row.role).toBe("member"); // untouched -- the second call was a no-op, not an update
+      expect(row.tokenHash).toBe(first.tokenHash);
+      expect(row.createdAt.getTime()).toBe(first.createdAt.getTime());
+    });
+
+    it("re-inviting past the cooldown bumps createdAt -- the per-org daily invite cap counts by createdAt, and every allowed call sends an email", async () => {
       await createOrgInvite(db, orgId, "newperson@example.edu", "member", organizerUserId);
       const [first] = await db.select().from(organizationInvite).where(sql`${organizationInvite.organizationId} = ${orgId}`);
 

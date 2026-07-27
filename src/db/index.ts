@@ -41,3 +41,17 @@ export function getDb(): Database {
   }
   return drizzle(global.__cachetPool, { schema });
 }
+
+/**
+ * Duck-typed on purpose, not `err instanceof DatabaseError` -- that class
+ * lives in `pg-protocol`, an undeclared transitive dependency of `pg`, not
+ * something this project depends on directly. If `pg`'s dependency graph
+ * ever ends up with two copies of `pg-protocol` (a version bump, a
+ * different lockfile resolution), `instanceof` silently stops matching and
+ * a recoverable race gets rethrown as an unhandled 500 instead. Checking
+ * `.code` directly is immune to that -- Postgres always sets it, regardless
+ * of which class wraps the error.
+ */
+export function isUniqueViolation(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === "23505";
+}
