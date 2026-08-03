@@ -35,7 +35,9 @@ export default async function LoginPage({
               <AlertDescription>
                 {error === "invalid_or_expired"
                   ? "That link is invalid or has expired. Request a new one."
-                  : "Something went wrong. Try again."}
+                  : error === "session_failed"
+                    ? "That was verified, but we couldn't sign you in automatically. Sign in below to continue."
+                    : "Something went wrong. Try again."}
               </AlertDescription>
             </Alert>
           )}

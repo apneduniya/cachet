@@ -23,6 +23,20 @@ export interface VerifiedClaim {
 }
 
 /**
+ * Thrown only after the claim(s) have already been linked to userRow (the
+ * magicToken is marked used and every unclaimed participant row for this
+ * email is now claimed) -- distinguishes "the mint itself failed" from a
+ * genuinely invalid/expired token so the route can respond usefully instead
+ * of surfacing an unhandled exception for a request that actually succeeded.
+ */
+export class ClaimSessionMintFailedError extends Error {
+  constructor(cause: unknown) {
+    super("Claim was linked, but minting a session failed.", { cause });
+    this.name = "ClaimSessionMintFailedError";
+  }
+}
+
+/**
  * Verifying a claim token proves email ownership, not a single certificate:
  * it links EVERY participant row for that email (across every event) to one
  * user, which is what makes the Album a collection across events rather
@@ -63,6 +77,10 @@ export async function verifyClaimToken(rawToken: string): Promise<VerifiedClaim 
     }
   }
 
-  const sessionCookie = await mintSessionCookieForUserId(userRow.id);
-  return { sessionCookie, newlyClaimedCount };
+  try {
+    const sessionCookie = await mintSessionCookieForUserId(userRow.id);
+    return { sessionCookie, newlyClaimedCount };
+  } catch (err) {
+    throw new ClaimSessionMintFailedError(err);
+  }
 }
