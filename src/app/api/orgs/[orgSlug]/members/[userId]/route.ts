@@ -1,12 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getDb } from "../../../../../../db";
 import { assertOrgMembership, resolveOrgBySlug, withSession } from "../../../../../../lib/auth/requireMembership";
-import { LastOrganizerError, MembershipNotFoundError, removeMember, updateMemberRole } from "../../../../../../lib/orgs/membershipService";
+import { LastOrganizerError, MembershipNotFoundError, removeMember, updateMemberRole } from "../../../../../../lib/auth/organizationCustomLogic";
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ orgSlug: string; userId: string }> }) {
   const { orgSlug, userId } = await params;
   return withSession(async (session) => {
-    const db = getDb();
     const org = await resolveOrgBySlug(orgSlug);
     if (!org) return NextResponse.json({ error: "Organization not found" }, { status: 404 });
     await assertOrgMembership(session, org.id, "organizer");
@@ -18,7 +16,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     }
 
     try {
-      await updateMemberRole(db, org.id, userId, role);
+      await updateMemberRole(org.id, userId, role);
     } catch (err) {
       if (err instanceof LastOrganizerError) return NextResponse.json({ error: err.message }, { status: 409 });
       if (err instanceof MembershipNotFoundError) return NextResponse.json({ error: err.message }, { status: 404 });
@@ -31,13 +29,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ orgSlug: string; userId: string }> }) {
   const { orgSlug, userId } = await params;
   return withSession(async (session) => {
-    const db = getDb();
     const org = await resolveOrgBySlug(orgSlug);
     if (!org) return NextResponse.json({ error: "Organization not found" }, { status: 404 });
     await assertOrgMembership(session, org.id, "organizer");
 
     try {
-      await removeMember(db, org.id, userId);
+      await removeMember(org.id, userId);
     } catch (err) {
       if (err instanceof LastOrganizerError) return NextResponse.json({ error: err.message }, { status: 409 });
       if (err instanceof MembershipNotFoundError) return NextResponse.json({ error: err.message }, { status: 404 });

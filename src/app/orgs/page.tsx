@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { getDb } from "../../db";
-import { membership, organization } from "../../db/schema";
+import { member, organization } from "../../db/schema";
 import { requireSession } from "../../lib/auth/requireMembership";
 import { LogoutButton } from "./LogoutButton";
 import { NewOrgForm } from "./NewOrgForm";
@@ -18,10 +18,10 @@ export default async function OrgsPage() {
 
   const db = getDb();
   const orgs = await db
-    .select({ id: organization.id, name: organization.name, slug: organization.slug, role: membership.role })
-    .from(membership)
-    .innerJoin(organization, eq(organization.id, membership.organizationId))
-    .where(eq(membership.userId, session.userId))
+    .select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(eq(member.userId, session.userId))
     .orderBy(organization.name);
 
   return (

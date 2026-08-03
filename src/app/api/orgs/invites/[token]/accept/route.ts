@@ -1,9 +1,6 @@
-import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { getDb } from "../../../../../../db";
 import { requireSession } from "../../../../../../lib/auth/requireMembership";
-import { setSessionCookie } from "../../../../../../lib/auth/session";
-import { acceptOrgInvite } from "../../../../../../lib/orgs/inviteService";
+import { acceptOrgInvite } from "../../../../../../lib/auth/organizationCustomLogic";
 
 export async function POST(_request: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -12,8 +9,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ to
   // the normal case, not an error.
   const session = await requireSession().catch(() => null);
 
-  const db = getDb();
-  const result = await acceptOrgInvite(db, token, session);
+  const result = await acceptOrgInvite(token, session?.email ?? null);
 
   if (result.status === "invalid_or_expired") {
     return NextResponse.json({ error: "This invite link is invalid or has expired." }, { status: 400 });
@@ -25,6 +21,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ to
     );
   }
 
-  setSessionCookie(await cookies(), result.sessionToken);
-  return NextResponse.json({ organizationSlug: result.organizationSlug });
+  const nextResponse = NextResponse.json({ organizationSlug: result.organizationSlug });
+  nextResponse.headers.set("set-cookie", result.sessionCookie);
+  return nextResponse;
 }

@@ -1,12 +1,10 @@
-import { getDb } from "../../../../db";
 import { requireSession } from "../../../../lib/auth/requireMembership";
-import { previewOrgInvite } from "../../../../lib/orgs/inviteService";
+import { previewOrgInvite } from "../../../../lib/auth/organizationCustomLogic";
 import { AcceptInviteButton } from "./AcceptInviteButton";
 
 export default async function InvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const db = getDb();
-  const invite = await previewOrgInvite(db, token);
+  const invite = await previewOrgInvite(token);
   const session = await requireSession().catch(() => null);
 
   if (!invite || !invite.valid) {

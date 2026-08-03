@@ -10,15 +10,24 @@
 import dotenv from "dotenv";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "../src/db";
-import { event, membership, organization, user } from "../src/db/schema";
+import { event, member, organization, user } from "../src/db/schema";
 import { upsertParticipants } from "../src/lib/participants/upsert";
 import { validateCsv } from "../src/lib/csv/validate";
 import { pxToPt } from "../src/lib/pdf/imageDimensions";
 import { getObjectStorage } from "../src/lib/storage";
 import { makeSolidColorPng } from "../src/lib/testing/pngFixture";
 
+// Precedence must be: shell env > .env.local > .env (matches Next.js's own
+// convention). dotenv's `override` flag is all-or-nothing per call, so it
+// can't express that 3-way ordering directly -- loading .env.local with
+// override:true would also stomp on anything the shell already set. Snapshot
+// what the shell provided before loading either file, then restore it
+// afterward, so a shell-level override (e.g. a different DATABASE_URL for
+// local testing) always wins over both files.
+const shellEnv = { ...process.env };
 dotenv.config({ path: ".env" });
 dotenv.config({ path: ".env.local", override: true });
+Object.assign(process.env, shellEnv);
 
 const SAMPLE_CSV = `Name,Email
 Alice Fernandes,alice.fernandes@example.edu
@@ -52,12 +61,12 @@ async function main() {
   }
 
   const [existingMembership] = await db
-    .select({ id: membership.id })
-    .from(membership)
-    .where(and(eq(membership.organizationId, org.id), eq(membership.userId, organizer.id)))
+    .select({ id: member.id })
+    .from(member)
+    .where(and(eq(member.organizationId, org.id), eq(member.userId, organizer.id)))
     .limit(1);
   if (!existingMembership) {
-    await db.insert(membership).values({ organizationId: org.id, userId: organizer.id, role: "organizer" });
+    await db.insert(member).values({ organizationId: org.id, userId: organizer.id, role: "organizer" });
   }
 
   const widthPx = 1000;

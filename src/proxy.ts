@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE_NAME, verifySessionToken } from "./lib/auth/session";
+import { getSessionCookie } from "better-auth/cookies";
 
 /**
  * Next.js 16 renamed the `middleware` file convention to `proxy` — verified
@@ -27,10 +27,16 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const session = token ? await verifySessionToken(token) : null;
+  // Cookie-presence check only, not cryptographically verified -- Better
+  // Auth's own docs flag this as unsuitable for authorization decisions, but
+  // that's fine here: this proxy is only the front door (see the comment
+  // above), real authorization is a DB-hitting auth.api.getSession() call
+  // inside every page/route body (requireMembership.ts). Using the
+  // authoritative check here too would double every matched request's DB
+  // round trips for no additional security benefit.
+  const hasSession = getSessionCookie(request, { cookiePrefix: "cachet" }); // cookiePrefix must match betterAuth.ts's advanced.cookiePrefix
 
-  if (!session) {
+  if (!hasSession) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", request.nextUrl.pathname);
     return NextResponse.redirect(loginUrl);

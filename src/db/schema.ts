@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, boolean, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
 import { ulid } from "ulid";
 
 const id = () => text("id").primaryKey().$defaultFn(() => ulid());
@@ -14,27 +14,86 @@ export const deliveryStatusEnum = pgEnum("delivery_status", [
   "REVIEW",
 ]);
 export const magicTokenPurposeEnum = pgEnum("magic_token_purpose", ["login", "claim"]);
-export const membershipRoleEnum = pgEnum("membership_role", ["member", "organizer"]);
 
 export const organization = pgTable("organization", {
   id: id(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
-  linkedinOrganizationId: text("linkedin_organization_id"),
-  linkedinOrganizationName: text("linkedin_organization_name"),
+  linkedinOrganizationId: text("linkedin_organization_id"), // additionalField, per betterAuth.ts's organization plugin config
+  linkedinOrganizationName: text("linkedin_organization_name"), // additionalField, ditto
   createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(), // Better Auth's core organization schema expects this field to exist even though it's not required
 });
 
+/** Columns beyond id/email/name/createdAt exist only because Better Auth's core schema requires them (see betterAuth.ts) -- unused by app logic otherwise. */
 export const user = pgTable(
   "user",
   {
     id: id(),
     email: text("email").notNull(),
     name: text("name"),
+    emailVerified: boolean("email_verified").notNull().default(false),
+    image: text("image"),
     createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("user_email_unique_idx").on(sql`lower(${t.email})`)]
 );
+
+/** Better Auth's session store -- DB-backed by design (see session.cookieCache in betterAuth.ts for why this isn't a read on every request). */
+export const session = pgTable("session", {
+  id: id(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  token: text("token").notNull().unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Better Auth's core schema requires this table exist even though this app has no OAuth/password providers -- stays empty in practice. */
+export const account = pgTable("account", {
+  id: id(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  accountId: text("account_id").notNull(),
+  providerId: text("provider_id").notNull(),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  idToken: text("id_token"),
+  accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+  refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
+  scope: text("scope"),
+  password: text("password"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Better Auth's generic token-verification store -- the magic-link plugin stores its (hashed) tokens here. */
+export const verification = pgTable("verification", {
+  id: id(),
+  identifier: text("identifier").notNull(),
+  value: text("value").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Backs rateLimit.storage:"database" in betterAuth.ts -- not one of Better Auth's "core" tables, easy to forget. */
+export const rateLimit = pgTable("rate_limit", {
+  id: id(),
+  key: text("key").notNull(),
+  count: integer("count").notNull().default(0),
+  // Plain epoch-millis number, NOT a Date/timestamp -- confirmed against
+  // Better Auth's own core schema (@better-auth/core/db/schema/rate-limit):
+  // `lastRequest: z.ZodNumber`. A `timestamp` column here throws at runtime
+  // (Drizzle's timestamp mapper calls .toISOString() on the JS value).
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+});
 
 export const event = pgTable(
   "event",
@@ -203,13 +262,17 @@ export const magicToken = pgTable(
 );
 
 /**
- * One row per (org, user) -- a user can belong to many orgs, an org has many
- * members. This is the thing that actually authorizes org-scoped actions now;
- * see withOrgMembership. `role` is updated in place on promote/demote, never
- * a second row for the same (org, user) pair.
+ * Better Auth's Organization plugin owns this table. One row per (org, user)
+ * -- a user can belong to many orgs, an org has many members. `role` is
+ * Better Auth's own free-form TEXT field (not a DB enum -- the plugin has no
+ * concept of a fixed role enum), constrained to exactly this app's two roles
+ * via the CHECK below; `invitedByUserId` is an additionalField (null means
+ * "founding member, joined by creating the org"), mirroring what the old
+ * hand-rolled `membership` table tracked. `role` is updated in place on
+ * promote/demote, never a second row for the same (org, user) pair.
  */
-export const membership = pgTable(
-  "membership",
+export const member = pgTable(
+  "member",
   {
     id: id(),
     organizationId: text("organization_id")
@@ -218,49 +281,54 @@ export const membership = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    role: membershipRoleEnum("role").notNull(),
-    /** Who invited this member, if anyone (null for an org's founding member, who joined by creating it). */
-    invitedByUserId: text("invited_by_user_id").references(() => user.id),
+    role: text("role").notNull().default("member"),
+    invitedByUserId: text("invited_by_user_id").references(() => user.id), // additionalField
     createdAt: createdAt(),
   },
-  (t) => [unique("membership_org_user_unique").on(t.organizationId, t.userId)]
+  (t) => [
+    unique("member_org_user_unique").on(t.organizationId, t.userId),
+    sql`CHECK (role IN ('member', 'organizer'))`,
+  ]
 );
 
 /**
- * Pending/accepted/revoked email invite to join an org. Reuses the
- * generateMagicToken/hashToken helpers from lib/auth/magicToken.ts (same
- * random-bytes-then-SHA-256 pattern as login/claim tokens) but gets its own
- * table rather than folding into `magicToken`, since invites need a richer
- * lifecycle -- list pending, resend, revoke -- that table isn't shaped for.
+ * Better Auth's Organization plugin owns this table -- but its own
+ * `acceptInvitation` is capability-by-id + session-gated, not bearer-token
+ * (its docs: "opaque/UUID invitation IDs [are] treated as sufficiently
+ * unguessable proof"). This app needs a brand-new invitee (no session yet)
+ * to accept via a mailed link, and prefers not to treat this row's own
+ * (potentially-logged) id as the secret -- so `tokenHash` is an
+ * additionalField, generated via the same generateMagicToken/hashToken
+ * helpers as login/claim tokens, and every accept goes through a custom
+ * token-hash lookup (see lib/auth/organizationCustomLogic.ts) rather than
+ * Better Auth's own session-gated acceptInvitation.
  */
-export const organizationInvite = pgTable(
-  "organization_invite",
+export const invitation = pgTable(
+  "invitation",
   {
     id: id(),
     organizationId: text("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
     email: text("email").notNull(),
-    /** Role granted to the invitee on acceptance. */
-    role: membershipRoleEnum("role").notNull(),
-    tokenHash: text("token_hash").notNull().unique(),
-    invitedByUserId: text("invited_by_user_id")
+    role: text("role").notNull(),
+    status: text("status").notNull().default("pending"),
+    tokenHash: text("token_hash").notNull().unique(), // additionalField
+    inviterId: text("inviter_id")
       .notNull()
       .references(() => user.id),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
     // Load-bearing, not decorative: makes two concurrent first-time invites
-    // to the same email race-safe. A plain check-then-insert (the pattern
-    // used elsewhere in this codebase, e.g. upsertParticipants) only protects
+    // to the same email race-safe. A plain check-then-insert only protects
     // the *update* path on re-invite -- both racers landing on the same
     // existing row -- not the very first insert, where two racers see no
     // existing row and would otherwise both insert.
-    uniqueIndex("organization_invite_pending_unique")
+    uniqueIndex("invitation_pending_unique")
       .on(t.organizationId, sql`lower(${t.email})`)
-      .where(sql`${t.acceptedAt} IS NULL AND ${t.revokedAt} IS NULL`),
+      .where(sql`${t.status} = 'pending'`),
+    sql`CHECK (role IN ('member', 'organizer'))`,
   ]
 );
