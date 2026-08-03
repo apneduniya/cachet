@@ -66,6 +66,20 @@ function buildAuth() {
       storage: "database",
     },
 
+    // Making the already-default behavior explicit (verified against the
+    // installed @better-auth/core types): a user who signs in via magic
+    // link, then later via Google with the same email, gets one account,
+    // not two. Safe because magic-link verification sets emailVerified:true
+    // (better-auth/dist/plugins/magic-link/index.mjs) and OAuth providers'
+    // emails are independently verified by the provider -- so
+    // requireLocalEmailVerified's default (true) is satisfied on both sides.
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ["google"],
+      },
+    },
+
     databaseHooks: {
       user: {
         create: {
@@ -85,10 +99,11 @@ function buildAuth() {
           const { html, text } = await renderEmail(MagicLinkEmail({ loginUrl: url, expiresInMinutes: 15 }));
           try {
             await getMailProviderFromEnv().send({ to: { email }, subject: "Your Cachet sign-in link", html, text });
+            console.log(`[auth] magic link sent to ${email}`);
           } catch (err) {
             // Never surface as an error -- matches the hand-rolled system's
             // always-200 anti-enumeration behavior on request-link.
-            console.error("sendMagicLink failed", err);
+            console.error(`[auth] magic link send failed for ${email}`, err);
           }
         },
       }),

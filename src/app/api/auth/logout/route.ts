@@ -9,9 +9,12 @@ import { auth } from "../../../../lib/auth/betterAuth";
 // already-absent/invalid session is still a harmless no-op, same reasoning
 // as the hand-rolled route this replaces.
 export async function POST(request: Request) {
+  // Read before signing out -- the session is gone once auth.api.signOut resolves.
+  const existing = await auth.api.getSession({ headers: request.headers });
   const response = await auth.api.signOut({ headers: request.headers, asResponse: true });
   const setCookie = response.headers.get("set-cookie");
   const nextResponse = NextResponse.json({ ok: true });
   if (setCookie) nextResponse.headers.set("set-cookie", setCookie);
+  if (existing?.user) console.log(`[auth] sign-out for user ${existing.user.id}`);
   return nextResponse;
 }

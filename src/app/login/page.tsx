@@ -1,7 +1,11 @@
+import { headers } from "next/headers";
 import Image from "next/image";
+import { redirect } from "next/navigation";
 import { CircleAlert } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { auth } from "@/lib/auth/betterAuth";
+import { isSafeRedirectPath, resolvePostLoginDestination } from "@/lib/auth/postLoginDestination";
 import { LoginForm } from "./LoginForm";
 import paperPlaneMoon from "./assets/paper-plane-moon.webp";
 
@@ -11,6 +15,15 @@ export default async function LoginPage({
   searchParams: Promise<{ error?: string; next?: string }>;
 }) {
   const { error, next } = await searchParams;
+
+  // An already-signed-in visitor hitting /login (stale tab, bookmarked link,
+  // back button after signing in elsewhere) should bounce straight to where
+  // they belong instead of being shown the form again.
+  const existingSession = await auth.api.getSession({ headers: await headers() });
+  if (existingSession?.user) {
+    if (next && isSafeRedirectPath(next)) redirect(next);
+    redirect(await resolvePostLoginDestination(existingSession.user.id));
+  }
 
   return (
     <main className="grid min-h-screen grid-cols-1 lg:grid-cols-2">

@@ -1,16 +1,6 @@
-import { eq } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
-import { getDb } from "../../../../db";
-import { claim, member, organization } from "../../../../db/schema";
 import { auth } from "../../../../lib/auth/betterAuth";
-
-// Only a same-origin relative path is safe to redirect to -- rejects
-// protocol-relative ("//evil.com", which a browser resolves as
-// "https://evil.com") and absolute URLs, so `next` (echoed back through
-// Better Auth's callbackURL) can never turn this into an open redirect.
-function isSafeRedirectPath(path: string): boolean {
-  return path.startsWith("/") && !path.startsWith("//") && !path.includes("://");
-}
+import { isSafeRedirectPath, resolvePostLoginDestination } from "../../../../lib/auth/postLoginDestination";
 
 /**
  * Repurposed from "verify the login token" (now Better Auth's own
@@ -21,34 +11,18 @@ function isSafeRedirectPath(path: string): boolean {
  */
 export async function GET(request: NextRequest) {
   const result = await auth.api.getSession({ headers: request.headers });
-  if (!result?.user) return NextResponse.redirect(new URL("/login?error=invalid_or_expired", request.url));
+  if (!result?.user) {
+    console.warn("[auth] sign-in verify failed: no session (invalid or expired link)");
+    return NextResponse.redirect(new URL("/login?error=invalid_or_expired", request.url));
+  }
+
+  console.log(`[auth] sign-in verified for user ${result.user.id}`);
 
   const requestedNext = request.nextUrl.searchParams.get("next");
   if (requestedNext && isSafeRedirectPath(requestedNext)) {
     return NextResponse.redirect(new URL(requestedNext, request.url));
   }
 
-  // No global "organizer" role to branch on -- land directly in the sole
-  // org's events if there's exactly one (skips a pointless extra click for
-  // the common case), on the /orgs picker if 2+, on /album if there are no
-  // memberships but there are claims, and on /orgs (with its own empty
-  // "create your first org" state) otherwise.
-  const db = getDb();
-  const orgs = await db
-    .select({ slug: organization.slug })
-    .from(member)
-    .innerJoin(organization, eq(organization.id, member.organizationId))
-    .where(eq(member.userId, result.user.id));
-
-  let destination: string;
-  if (orgs.length === 1) {
-    destination = `/orgs/${orgs[0].slug}/events`;
-  } else if (orgs.length >= 2) {
-    destination = "/orgs";
-  } else {
-    const [anyClaim] = await db.select({ id: claim.id }).from(claim).where(eq(claim.userId, result.user.id)).limit(1);
-    destination = anyClaim ? "/album" : "/orgs";
-  }
-
+  const destination = await resolvePostLoginDestination(result.user.id);
   return NextResponse.redirect(new URL(destination, request.url));
 }
