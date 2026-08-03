@@ -1,47 +1,54 @@
+import { redirect } from "next/navigation";
 import { requireSession } from "../../../../lib/auth/requireMembership";
-import { previewOrgInvite } from "../../../../lib/auth/organizationCustomLogic";
-import { AcceptInviteButton } from "./AcceptInviteButton";
+import { INVITE_STATUS_MESSAGES, previewOrgInvite } from "../../../../lib/auth/organizationCustomLogic";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ConfirmDeclineCard } from "./ConfirmDeclineCard";
+import { InviteMismatchCard } from "./InviteMismatchCard";
 
 export default async function InvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const invite = await previewOrgInvite(token);
-  const session = await requireSession().catch(() => null);
 
-  if (!invite || !invite.valid) {
-    return (
-      <main className="mx-auto max-w-lg px-4 py-16">
-        <div className="rounded-md border border-red-200 bg-red-50 p-6">
-          <h1 className="text-lg font-semibold text-red-800">Invalid invite</h1>
-          <p className="mt-1 text-sm text-red-700">This invite link is invalid or has expired.</p>
-        </div>
-      </main>
-    );
+  // Not found -- no session check at all, an invite that never existed
+  // doesn't depend on who's looking at it.
+  if (!invite) return <StatusCard message={INVITE_STATUS_MESSAGES.not_found} />;
+
+  // Already decided (expired/accepted/declined/revoked/canceled/unavailable)
+  // -- still no session check, for the same reason.
+  if (invite.status !== "pending") {
+    return <StatusCard message={INVITE_STATUS_MESSAGES[invite.status]} />;
   }
 
-  const currentEmail = session?.email;
-  const mismatch = !!currentEmail && currentEmail.toLowerCase() !== invite.invitedEmail.toLowerCase();
+  // Only for a genuinely still-actionable invite does a session matter.
+  // Anonymous -- send through the normal login flow, landing right back
+  // here afterward. Zero new plumbing: LoginForm's callbackURL already
+  // threads an arbitrary `next` through /api/auth/verify's
+  // isSafeRedirectPath check.
+  const session = await requireSession().catch(() => null);
+  if (!session) {
+    redirect(`/login?next=${encodeURIComponent(`/orgs/invites/${token}`)}`);
+  }
+
+  const mismatch = session.email.toLowerCase() !== invite.invitedEmail.toLowerCase();
 
   return (
     <main className="mx-auto max-w-lg px-4 py-16">
-      <div className="rounded-md border border-gray-200 p-6">
-        <h1 className="text-lg font-semibold text-gray-900">You&rsquo;re invited</h1>
-        <p className="mt-1 text-sm text-gray-700">
-          Join <span className="font-medium">{invite.organizationName}</span> as{" "}
-          <span className="font-medium">{invite.role === "organizer" ? "an organizer" : "a member"}</span>.
-        </p>
+      {mismatch ? (
+        <InviteMismatchCard invitedEmail={invite.invitedEmail} currentEmail={session.email} token={token} />
+      ) : (
+        <ConfirmDeclineCard token={token} organizationName={invite.organizationName} role={invite.role} />
+      )}
+    </main>
+  );
+}
 
-        {mismatch ? (
-          <p className="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-            This invite is for <span className="font-medium">{invite.invitedEmail}</span>, but you&rsquo;re signed in
-            as <span className="font-medium">{currentEmail}</span>. Log out first, or forward this link to{" "}
-            {invite.invitedEmail} so they can accept it themselves.
-          </p>
-        ) : (
-          <div className="mt-4">
-            <AcceptInviteButton token={token} />
-          </div>
-        )}
-      </div>
+function StatusCard({ message }: { message: string }) {
+  return (
+    <main className="mx-auto max-w-lg px-4 py-16">
+      <Alert variant="destructive">
+        <AlertTitle>This invite isn&rsquo;t available</AlertTitle>
+        <AlertDescription>{message}</AlertDescription>
+      </Alert>
     </main>
   );
 }

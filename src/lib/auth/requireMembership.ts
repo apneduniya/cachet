@@ -81,6 +81,31 @@ export async function resolveOrgBySlug(orgSlug: string): Promise<typeof organiza
   return org ?? null;
 }
 
+export interface UserOrgSummary {
+  id: string;
+  name: string;
+  slug: string;
+  role: MembershipRole;
+}
+
+/**
+ * Every org the caller belongs to, role-narrowed to MembershipRole -- shared
+ * by the /orgs picker and the /orgs/[orgSlug] sidebar so the query and the
+ * role-narrowing can't drift between the two. Membership is the join
+ * condition itself, so "does this list contain slug X" already answers both
+ * "does org X exist" and "am I a member of it" in one query.
+ */
+export async function listUserOrgs(userId: string): Promise<UserOrgSummary[]> {
+  const db = getDb();
+  const orgs = await db
+    .select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(eq(member.userId, userId))
+    .orderBy(organization.name);
+  return orgs.map((o) => ({ ...o, role: o.role === "organizer" ? "organizer" : "member" }));
+}
+
 /** For handlers that resolve their own organizationId (e.g. list/create) rather than an existing eventId. Throws ForbiddenError, caught by withSession. */
 export async function assertOrgMembership(session: SessionPayload, organizationId: string, requiredRole: MembershipRole): Promise<void> {
   if (!(await hasOrgMembership(session.userId, organizationId, requiredRole))) {

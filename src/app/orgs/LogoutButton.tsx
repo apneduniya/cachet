@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { performSignOut } from "@/lib/auth/signOutClient";
 
 export function LogoutButton() {
   const [loading, setLoading] = useState(false);
@@ -10,12 +11,7 @@ export function LogoutButton() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/auth/logout", { method: "POST" });
-      if (!res.ok) throw new Error(`Log out failed (status ${res.status}). Please try again.`);
-      // Full navigation, not router.push -- guarantees no stale client-side
-      // RSC cache of this organizer page lingers after logout, which matters
-      // more here than on a typical navigation given the audience.
-      window.location.href = "/login";
+      await performSignOut();
     } catch (err) {
       // Deliberately NOT navigating away on failure: if the request didn't
       // reach the server, the session cookie is still valid server-side --

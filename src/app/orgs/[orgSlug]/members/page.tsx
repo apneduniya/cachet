@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "../../../../db";
@@ -42,10 +41,8 @@ export default async function MembersPage({ params }: { params: Promise<{ orgSlu
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
-      <Link href={`/orgs/${orgSlug}/events`} className="text-xs text-gray-500 underline">
-        ← {org.name}
-      </Link>
-      <h1 className="mt-1 text-2xl font-semibold">Members</h1>
+      <h1 className="text-2xl font-semibold">Members</h1>
+      <p className="mt-1 text-sm text-muted-foreground">People with access to {org.name}.</p>
 
       {isOrganizer && (
         <div className="mt-6">

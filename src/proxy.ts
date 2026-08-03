@@ -42,7 +42,25 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next();
+
+  // Remember the last org page actually visited, so a future login with 2+
+  // orgs can skip the /orgs picker and land straight back where the user left
+  // off (see resolvePostLoginDestination) instead of always showing the
+  // picker. This proxy sees every /orgs/<slug>/... navigation, so it's the
+  // natural single place to record it -- Server Components can read cookies
+  // but not set them, and this is the only layer here that's a real Route
+  // Handler/middleware. The /orgs/invites/ prefix is already excluded above.
+  const orgPageMatch = pathname.match(/^\/orgs\/([^/]+)(?:\/|$)/);
+  if (orgPageMatch) {
+    response.cookies.set("cachet_last_org", orgPageMatch[1], {
+      path: "/",
+      maxAge: 60 * 60 * 24 * 90,
+      sameSite: "lax",
+    });
+  }
+
+  return response;
 }
 
 export const config = {

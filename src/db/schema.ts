@@ -25,7 +25,7 @@ export const organization = pgTable("organization", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(), // Better Auth's core organization schema expects this field to exist even though it's not required
 });
 
-/** Columns beyond id/email/name/createdAt exist only because Better Auth's core schema requires them (see betterAuth.ts) -- unused by app logic otherwise. */
+/** Columns beyond id/email/name/createdAt/lastOrgId exist only because Better Auth's core schema requires them (see betterAuth.ts) -- unused by app logic otherwise. */
 export const user = pgTable(
   "user",
   {
@@ -34,6 +34,15 @@ export const user = pgTable(
     name: text("name"),
     emailVerified: boolean("email_verified").notNull().default(false),
     image: text("image"),
+    /**
+     * The last /orgs/<slug> page this user actually visited, durable across
+     * devices/cookie clears (unlike the cachet_last_org cookie proxy.ts also
+     * sets, which is only a same-device fast path -- see
+     * resolvePostLoginDestination for the read order). ON DELETE SET NULL:
+     * losing this is just "show the /orgs picker once more", not worth
+     * blocking an org deletion over.
+     */
+    lastOrgId: text("last_org_id").references(() => organization.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

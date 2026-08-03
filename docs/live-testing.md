@@ -140,12 +140,15 @@ All three verified fixed live on 2026-07-27, same session that found them (see �
 
 **Changed since the single-org era:** `ORGANIZER_ALLOWLIST` has **zero effect on this route** as of 2026-07-27 (confirmed via repo-wide grep — the only remaining reference anywhere in `src/` is `scripts/seed-dev.ts`). Organizer status is purely a live per-org `membership` lookup now (see §6). Post-login routing is entirely new logic, based on org/claim counts, and **ignores the `next` param** (§3.6):
 
+**Changed again 2026-08-04:** the 2+ orgs case no longer always lands on the `/orgs` picker. `proxy.ts` now sets a `cachet_last_org` cookie (90-day, `path=/`) to the org slug on every `/orgs/<slug>/...` page visit. `resolvePostLoginDestination` reads it for the 2+ orgs case: if it names an org the user is still a member of, redirect straight to that org's `/orgs/[slug]/events`; otherwise (no cookie yet, or it names an org they've since left) fall back to the `/orgs` picker exactly as before.
+
 | Session's org-membership + claim state | Lands on |
 |---|---|
 | Exactly 1 org membership | That org's `/orgs/[slug]/events` |
-| 2+ org memberships | `/orgs` (the org picker) |
+| 2+ org memberships, `cachet_last_org` cookie names one they're still in | That org's `/orgs/[slug]/events` |
+| 2+ org memberships, no cookie or it's stale | `/orgs` (the org picker) |
 | 0 org memberships, but ≥1 `claim` row | `/album` |
-| 0 org memberships, 0 claims | `/orgs` |
+| 0 org memberships, 0 claims | `/orgs` — **changed 2026-08-04**: this is no longer a dismissable empty-list page, it's the non-dismissable forced org-creation gate (§7.1) |
 
 | # | Scenario | Steps | Expected result |
 |---|---|---|---|
@@ -155,6 +158,9 @@ All three verified fixed live on 2026-07-27, same session that found them (see �
 | 5.4 | Garbage token | Open with `?token=not-a-real-token` | Redirects to `/login?error=invalid_or_expired` |
 | 5.5 | Reused token | Open the *same* valid token URL a second time | Redirects to `/login?error=invalid_or_expired` — single-use enforced |
 | 5.6 | Expired token **[NEW — not yet run live]** | This needs the 15-minute TTL to actually elapse, or a direct DB edit: `UPDATE magic_token SET expires_at = now() - interval '1 minute' WHERE token_hash = '<hash of the token you generated>'` (you cannot look up by raw token — only the hash is stored). Then open the (still un-used) link. | Redirects to `/login?error=invalid_or_expired` |
+| 5.7 | 2+ org user, first login ever (no `cachet_last_org` cookie) **[NEW — not yet run live]** | Log in as a user with 2+ orgs and no prior visit to any of them in this browser | Lands on `/orgs` (the picker), same as pre-2026-08-04 behavior |
+| 5.8 | 2+ org user, returning to a previously-visited org **[NEW — not yet run live]** | Visit `/orgs/org-a/events` (sets the cookie), log out, log back in | Lands directly on `/orgs/org-a/events`, skipping the picker |
+| 5.9 | 2+ org user, cookie names an org they've since left **[NEW — not yet run live]** | Visit `/orgs/org-a/events`, get removed from org-a, log out, log back in | Falls back to `/orgs` (the picker) rather than erroring or redirecting into an org they can no longer access |
 
 ## 6. Role-based access control — now purely per-org
 
@@ -186,26 +192,30 @@ The old global `user.role` column and enum are **gone from the schema entirely**
 
 ## 7. Self-service organization creation
 
-`src/app/api/orgs/route.ts`, `src/app/orgs/page.tsx`, `src/app/orgs/NewOrgForm.tsx`
+`src/app/api/orgs/route.ts`, `src/app/orgs/page.tsx`, `src/app/orgs/OrgPicker.tsx`, `src/app/orgs/ForcedOrgGate.tsx`, `src/app/orgs/OrgGateBackdrop.tsx`, `src/app/orgs/CreateOrgDialog.tsx` (moved up from `src/app/orgs/[orgSlug]/` on 2026-08-04, now shared by the picker and the org-scoped sidebar) — **`NewOrgForm.tsx` is deleted**, fully superseded by `CreateOrgDialog`.
 
 This is how organizer status is actually granted now — **there are exactly three paths into having a `membership` row**, and only the first two are reachable through the running app:
 1. **Self-service org creation** (this section) — creator becomes `organizer` automatically, `invitedByUserId = null`.
-2. **Accepting an email invite** (§10) — invitee gets whatever role the inviting organizer chose, `invitedByUserId` set to the inviter.
+2. **Accepting an email invite** (§9) — invitee gets whatever role the inviting organizer chose, `invitedByUserId` set to the inviter.
 3. `scripts/seed-dev.ts` directly inserting a `membership` row — a dev/demo convenience only, not reachable via the running app, and bypasses the daily cap and slug-collision logic entirely (see §1's warning about this script).
 
 `RESERVED_ORG_SLUGS = {"invites"}` — because `/orgs/invites/...` is a literal sibling path to `/orgs/[orgSlug]/...` and would otherwise be permanently shadowed.
 
+**Changed 2026-08-04:** `/orgs` no longer shows a dismissable empty-list state for 0-org users — it now renders a **non-dismissable, blurred-background forced gate** (`ForcedOrgGate`) that must be completed before doing anything else. Users with 1+ orgs (reachable only when there's no valid `cachet_last_org` cookie — see §5) still get a picker, now restyled with `Card`/`Button` instead of the old plain gray literals, with org creation as an ordinary dismissable dialog rather than an inline form.
+
 | # | Scenario | Steps | Expected result |
 |---|---|---|---|
-| 7.1 | Empty org list | Fresh user, no orgs yet | `/orgs` shows "You're not part of any organization yet — create one above." **Verified 2026-07-27.** |
-| 7.2 | Create org, happy path | Submit a unique name via the form | `201`, redirects to `/orgs/<slug>/events` (a fresh org has no events yet). **Verified 2026-07-27.** |
-| 7.3 | Create with empty name | `POST /api/orgs {"name":""}` | `400 { "error": "Organization name is required" }`. **Verified 2026-07-27.** |
-| 7.4 | Create with a taken name | Create the same name twice | Second call: `409 { "error": "That name is already taken (or too similar to one that is) — try another." }`. **No auto-suffixing for orgs** (unlike events, §13) — a taken name is rejected outright, by design. **Verified 2026-07-27.** |
-| 7.5 | Create with a name that slugifies to a taken slug | e.g. create "Test Org Alpha", then "test org alpha!!!" | Same `409` as 7.4 — slug collision, not just exact-name collision. **Verified 2026-07-27.** |
-| 7.6 | Create with the reserved slug "invites" | `POST /api/orgs {"name":"Invites"}` | Same `409` as 7.4 — indistinguishable from a genuine collision, by design (an attacker/tester can't tell "reserved" from "taken"). **Verified 2026-07-27.** |
-| 7.7 | Daily creation cap | Create 5 orgs in a day (counted by `membership` rows with `invitedByUserId IS NULL` and `createdAt` in the last 24h, for the calling user), then try a 6th | 6th call: `429 { "error": "You've created 5 organizations in the last 24 hours — try again tomorrow." }`. **Verified 2026-07-27**: created 5 orgs successfully, 6th hit the cap with this exact message. |
-| 7.8 | Org list shows role per org | View `/orgs` as a user in several orgs with different roles | Each row shows "Organizer" or "Member" correctly, ordered by org name. **Verified 2026-07-27** (5 orgs, all "Organizer", alphabetically ordered). |
-| 7.9 | Two concurrent creates of the identical name | — | Exactly one org survives; the loser's `Promise.allSettled` result rejects; the survivor has exactly one membership row. Confirmed by the automated integration suite ("organization creation atomicity"), proving the org+membership insert transaction is atomic. |
+| 7.1 | Forced gate for a 0-org, 0-claim user **[NEW — behavior changed 2026-08-04, not yet run live]** | Fresh user, no orgs, no claims, visit `/orgs` | The create-org dialog is open and cannot be dismissed: pressing Escape and clicking the blurred backdrop both do nothing (the dialog stays open); there is no Cancel button and no visible "X" close button. A blurred, decorative mimic of the real dashboard shell is visible behind it. The only actions available are submitting the form or "Sign out." |
+| 7.1b | Claim-holder who navigates to `/orgs` directly **[NEW, not yet run live]** | A user with 0 orgs but ≥1 claimed certificate manually visits `/orgs` (not via login redirect, which would send them to `/album` instead — see §5) | Still shows the forced gate (they may genuinely want to create an org), but with an additional always-visible "Back to your album" link, distinct from Sign out. |
+| 7.1c | Rate-cap dead-end escape valve **[NEW, not yet run live]** | A 0-org user who has already hit the 5-orgs/24h creation cap (§7.7) reaches the forced gate | The 429 error message and the "Sign out" action are both visible at the same time — signing out must remain usable even while the rate-cap error is showing, since it's the only way out of this state until the cap resets. |
+| 7.2 | Create org, happy path | Submit a unique name via the dialog (forced gate or the picker's "Create organization" button) | `201`, redirects to `/orgs/<slug>/events` (a fresh org has no events yet). **Re-verify against the new dialog** — was previously verified 2026-07-27 against the old inline form. |
+| 7.3 | Create with empty name | `POST /api/orgs {"name":""}` | `400 { "error": "Organization name is required" }`. Unaffected by the UI change — **still holds, API unchanged.** |
+| 7.4 | Create with a taken name | Create the same name twice | Second call: `409 { "error": "That name is already taken (or too similar to one that is) — try another." }`. **No auto-suffixing for orgs** (unlike events, §13) — a taken name is rejected outright, by design. **Still holds, API unchanged.** |
+| 7.5 | Create with a name that slugifies to a taken slug | e.g. create "Test Org Alpha", then "test org alpha!!!" | Same `409` as 7.4 — slug collision, not just exact-name collision. **Still holds, API unchanged.** |
+| 7.6 | Create with the reserved slug "invites" | `POST /api/orgs {"name":"Invites"}` | Same `409` as 7.4 — indistinguishable from a genuine collision, by design. **Still holds, API unchanged.** |
+| 7.7 | Daily creation cap | Create 5 orgs in a day, then try a 6th | 6th call: `429 { "error": "You've created 5 organizations in the last 24 hours — try again tomorrow." }`. **Still holds, API unchanged** — but see 7.1c for the new UI implication when this fires from the forced gate. |
+| 7.8 | Org list shows role per org (2+ orgs, no valid last-active cookie) | View `/orgs` as a user in several orgs with different roles, with no `cachet_last_org` cookie for any of them | Each row shows "Organizer" or "Member" correctly, ordered by org name, in the restyled `Card`-based picker. **Re-verify against the new picker** — previously verified 2026-07-27 against the old plain list. |
+| 7.9 | Two concurrent creates of the identical name | — | Exactly one org survives; the loser's `Promise.allSettled` result rejects; the survivor has exactly one membership row. Confirmed by the automated integration suite, unaffected by the UI change. |
 
 ---
 
@@ -230,23 +240,30 @@ Constants: invite token TTL = 7 days. Resend cooldown = 1 minute. Daily invite c
 
 ---
 
-## 9. Accepting an invite
+## 9. Accepting or declining an invite
 
-`src/lib/orgs/inviteService.ts`'s `acceptOrgInvite`/`previewOrgInvite`, `src/app/orgs/invites/[token]/page.tsx` + `AcceptInviteButton.tsx`, `src/app/api/orgs/invites/[token]/accept/route.ts`
+`src/lib/auth/organizationCustomLogic.ts`'s `acceptOrgInvite`/`declineOrgInvite`/`previewOrgInvite`/`classifyInviteStatus` (the file was previously misnamed in this doc as `src/lib/orgs/inviteService.ts` — that file never existed; corrected 2026-08-04), `src/app/orgs/invites/[token]/page.tsx` + `ConfirmDeclineCard.tsx`/`InviteMismatchCard.tsx` (replaces the deleted `AcceptInviteButton.tsx`), `src/app/api/orgs/invites/[token]/accept/route.ts` + new `.../decline/route.ts`
 
-All of "expired," "revoked," "already accepted," and "garbage/nonexistent token" collapse into the exact same response — the service never distinguishes which:
+**Rewritten 2026-08-04.** The single biggest change: every non-pending state now gets its own accurate, distinct message — "expired," "already accepted," "declined," "revoked," "canceled" (a real, previously-undistinguished status set by Better Auth's own resend mechanic, §8.6), and a generic "unavailable" fallback for anything else, instead of the old shared "Invalid invite" message for all of them. There is also no more one-click anonymous accept: **a session is now required before the page shows any action at all**, for both brand-new and already-logged-in visitors, and the single "Accept invite" button is replaced by an explicit Accept/Decline choice.
 
 | # | Scenario | Steps | Expected result |
 |---|---|---|---|
-| 9.1 | Accept, brand-new invitee (no prior session) | Open a real, still-pending invite link with no cookies | Landing page shows "You're invited / Join `<org>` as a `<role>`." + an "Accept invite" button. Click it → session cookie set, redirected to `/orgs/<slug>/events`, new `user` row created if needed, `membership` row created with the invited role. **Verified 2026-07-27**, full flow, brand-new email. |
-| 9.2 | Replay an already-accepted token | Open the same link again after 9.1 | `# Invalid invite / This invite link is invalid or has expired.` **Verified 2026-07-27.** |
-| 9.3 | Revoked invite | Revoke via §8.8, then open the invite link | Same "Invalid invite" message as 9.2. **Verified 2026-07-27.** |
-| 9.4 | Expired invite | `UPDATE organization_invite SET expires_at = now() - interval '1 hour' WHERE id = '<id>'`, then open the link | Same "Invalid invite" message. **Verified 2026-07-27.** |
-| 9.5 | Garbage/malformed token | Open `/orgs/invites/this-is-not-a-real-token` | Same "Invalid invite" message — confirms hashing garbage input doesn't crash the lookup. **Verified 2026-07-27.** |
-| 9.6 | Email mismatch — logged in as someone else | While logged in as user X, open an invite addressed to a different email Y | Page shows an amber warning with both emails and "Log out first, or forward this link to `<Y>` so they can accept it themselves." — **the Accept button is not rendered at all** in this branch (not just disabled). **Verified 2026-07-27.** |
-| 9.7 | Email mismatch — API defense in depth | While logged in as X, `POST /api/orgs/invites/<Y's token>/accept` directly, bypassing the UI | `409 { "error": "This invite is for <Y>, but you're signed in as a different account.", "invitedEmail": "<Y>" }`. The service deliberately does **not** silently switch the active session (unlike the claim flow, §21) since invites can grant real write access (`organizer`). **Verified 2026-07-27.** |
-| 9.8 | Concurrent double-accept of the same still-valid token | Fire two simultaneous `POST .../accept` requests for the same unaccepted token | Both resolve `200 { "organizationSlug": ... }`; exactly **one** membership row survives (`onConflictDoNothing` on `(organizationId, userId)`). **Verified 2026-07-27**: both requests returned 200, DB confirmed exactly 1 membership row. |
-| 9.9 | **[reasoned, not reproduced live]** Inviting an existing org member to a *different* role, and having them "accept" a stale second invite | In principle: if a pending invite row somehow outlives the invitee becoming a member through another path, accepting it hits `onConflictDoNothing()` on the membership insert and silently does **not** apply the new role, while still returning `{status: "accepted"}`. In practice, `createOrgInvite`'s own `AlreadyMemberError` check (fires at invite-*creation* time, checking live membership) appears to block this from arising through the normal API/UI — a second invite to an already-current-member email fails with `409` before any new pending row is ever created (§8.4). Attempting to construct a live repro within a single testing session didn't turn up a path that bypasses this guard. If this matters, it likely needs a dedicated concurrency test (e.g., membership granted via a *different* org-level path racing against invite acceptance) rather than a manual browser repro. Mark as ⏭️ NOT RUN, not PASS, until someone actually reproduces or definitively rules it out. |
+| 9.1 | Accept, brand-new invitee (no prior session) | Open a real, still-pending invite link with no cookies | Redirects to `/login?next=%2Forgs%2Finvites%2F<token>`. Logging in (magic link or Google, using the invited email) lands back on the same invite page, now showing "You're invited / Join `<org>` as a `<role>`." with **Accept** and **Decline** buttons. Clicking Accept → session cookie set (already existed from login), redirected to `/orgs/<slug>/events`, `membership` row created with the invited role. **[NEW — behavior changed 2026-08-04, not yet run live]**, supersedes the old one-click flow verified 2026-07-27. |
+| 9.1b | Accept, already-logged-in matching-email user **[NEW, not yet run live]** | While already signed in as the invited email, open the invite link | No login round-trip needed — straight to the Accept/Decline card, same as 9.1 from that point on. This is the behavior change from "instant one-click accept" to "always requires an explicit click," even when no new authentication is needed. |
+| 9.2 | Decline, happy path **[NEW, not yet run live]** | On the Accept/Decline card, click Decline | Invitation flips to `status: "declined"` (confirmed no migration was needed — `status` is free-text). Redirects to wherever `resolvePostLoginDestination` would otherwise send this user (their most-recently-active org if they have one and its cookie is valid, the `/orgs` picker if they have 2+ with no valid cookie, or **the new forced org-creation gate (§7.1)** if they have none at all) — this is the exact "check whether they have any org, or give them a create-org gate" behavior requested, implemented as a direct reuse of that function, not a re-derivation. |
+| 9.3 | Re-visit an already-accepted invite | Open the same link again after 9.1 | "This invite has already been accepted." — no more generic "Invalid invite." |
+| 9.4 | Re-visit an already-declined invite **[NEW, not yet run live]** | Open the same link again after 9.2 | "You already declined this invite." — distinct message, and this is now permanent (unlike a mere "not now" — see the decision recorded when this feature was built). |
+| 9.5 | Revoked invite | Revoke via §8.8, then open the invite link | "This invite was revoked by the organization." — distinct message, no session check needed to see it. |
+| 9.6 | Expired invite | `UPDATE invitation SET expires_at = now() - interval '1 hour' WHERE id = '<id>'`, then open the link | "This invite has expired. Ask the organizer to send a new one." |
+| 9.7 | Superseded-by-resend ("canceled") invite **[NEW — this status was never distinguished before 2026-08-04, not yet run live]** | Get invited, then have the organizer resend past the 60s cooldown (§8.6) — this cancels the old row — then open the **old** (pre-resend) link | "This invite was replaced by a newer one — check your email for the most recent invite link." — previously indistinguishable from every other dead-link case. |
+| 9.8 | Garbage/malformed token | Open `/orgs/invites/this-is-not-a-real-token` | "This invite link doesn't exist." — distinct from every "existed but is no longer actionable" case above; confirms hashing garbage input doesn't crash the lookup. |
+| 9.9 | Email mismatch — logged in as someone else | While logged in as user X, open an invite addressed to a different email Y | Page shows a "Wrong account" card with both emails and a "Log out and switch accounts" button — **[NEW]** this is now an actual action (not just text), and carries `next` back to this same invite URL so logging back in as the right person lands here again automatically. |
+| 9.10 | Email mismatch — API defense in depth (accept) | While logged in as X, `POST /api/orgs/invites/<Y's token>/accept` directly | `409 { "error": "This invite is for <Y>, but you're signed in as a different account.", "invitedEmail": "<Y>" }`. Unchanged from before. |
+| 9.10b | Email mismatch — API defense in depth (decline) **[NEW, not yet run live]** | Same, but `POST .../decline` | Same `409` shape as 9.10 — decline re-checks the mismatch independently, same as accept. |
+| 9.11 | No session at all — API defense in depth **[NEW, not yet run live]** | `POST /api/orgs/invites/<token>/accept` (or `/decline`) with no session cookie at all | `401 { "error": "Session required." }` — this is the actual mechanism that closes off the old anonymous-accept path for a determined direct-API caller, now that the page itself always requires a session before rendering any action. |
+| 9.12 | Concurrent double-accept of the same still-valid token | Fire two simultaneous `POST .../accept` requests for the same unaccepted token | **Corrected expectation, 2026-08-04**: exactly one resolves `200 accepted`, the other resolves `410` with "This invite has already been accepted." (previously documented as "both resolve 200" — that was true of the old unconditional-write version, but the new atomic-claim rework, added specifically to fix 9.13, makes the loser observe the accurate outcome instead). Exactly one membership row survives either way. |
+| 9.13 | **[NEW — the race this whole rework exists to fix, not yet run live]** Concurrent accept vs. decline of the same still-pending token | Fire simultaneous `POST .../accept` and `POST .../decline` for the same token | Exactly one wins: either the invite is `accepted` with a membership row and the decline call observes `410 already_accepted`, or the invite is `declined` with no membership row and the accept call observes `410` with "You already declined this invite." **Never** both a membership row and a `declined` status coexisting — this was a real, fixed-before-shipping bug in the first draft of `acceptOrgInvite`'s status write (see the automated integration test of the same name for the mechanism). |
+| 9.14 | Inviting an existing org member to a *different* role, and having them "accept" a stale second invite | Unchanged from before — `createOrgInvite`'s own `AlreadyMemberError` check still blocks a second invite to an already-current member at *creation* time (§8.4), before any stale pending row could exist to test this against. Still ⏭️ NOT RUN, not definitively ruled out. |
 
 ---
 

@@ -8,6 +8,7 @@ import {
   acceptOrgInvite,
   AlreadyMemberError,
   createOrgInvite,
+  declineOrgInvite,
   LastOrganizerError,
   MembershipNotFoundError,
   previewOrgInvite,
@@ -172,7 +173,7 @@ describeIfDb("Organization plugin custom business logic (live Postgres)", () => 
 
       // Replay
       const replay = await acceptOrgInvite(raw, null);
-      expect(replay.status).toBe("invalid_or_expired");
+      expect(replay.status).toBe("already_accepted");
     });
 
     it("accept: email mismatch when a different session is active", async () => {
@@ -193,7 +194,7 @@ describeIfDb("Organization plugin custom business logic (live Postgres)", () => 
       expect(result).toEqual({ status: "email_mismatch", invitedEmail: inviteeEmail });
     });
 
-    it("accept: expired and revoked both collapse to invalid_or_expired", async () => {
+    it("accept: expired, revoked, and garbage tokens each report their own distinct status", async () => {
       const { org, organizer } = await makeOrgWithOrganizer();
       const { generateMagicToken } = await import("./magicToken");
 
@@ -206,7 +207,7 @@ describeIfDb("Organization plugin custom business logic (live Postgres)", () => 
         inviterId: organizer.id,
         expiresAt: new Date(Date.now() - 1000),
       });
-      expect((await acceptOrgInvite(expiredToken.raw, null)).status).toBe("invalid_or_expired");
+      expect((await acceptOrgInvite(expiredToken.raw, null)).status).toBe("expired");
 
       const revokedToken = generateMagicToken();
       await db.insert(invitation).values({
@@ -218,9 +219,33 @@ describeIfDb("Organization plugin custom business logic (live Postgres)", () => 
         expiresAt: new Date(Date.now() + 100000),
         status: "revoked",
       });
-      expect((await acceptOrgInvite(revokedToken.raw, null)).status).toBe("invalid_or_expired");
+      expect((await acceptOrgInvite(revokedToken.raw, null)).status).toBe("revoked");
 
-      expect((await acceptOrgInvite("totally-made-up-garbage-token", null)).status).toBe("invalid_or_expired");
+      expect((await acceptOrgInvite("totally-made-up-garbage-token", null)).status).toBe("not_found");
+    });
+
+    it("previewOrgInvite reports status: 'canceled' for a row superseded by a resend", async () => {
+      const { org, organizer } = await makeOrgWithOrganizer();
+      const { generateMagicToken } = await import("./magicToken");
+      const { raw, hash } = generateMagicToken();
+      // cancelPendingInvitationsOnReInvite (Better Auth's own mechanic,
+      // exercised end-to-end by the resend test above) is what actually
+      // produces a "canceled" row in real usage -- this test only needs to
+      // verify previewOrgInvite's *classification* of that status once it
+      // exists, so inserting the row directly (same pattern as the
+      // expired/revoked test above) is the right level for this test.
+      await db.insert(invitation).values({
+        organizationId: org.id,
+        email: `canceled-${Math.random()}@example.edu`,
+        role: "member",
+        tokenHash: hash,
+        inviterId: organizer.id,
+        expiresAt: new Date(Date.now() + 100000),
+        status: "canceled",
+      });
+
+      const preview = await previewOrgInvite(raw);
+      expect(preview?.status).toBe("canceled");
     });
 
     it("concurrent double-accept of the same token produces exactly one membership row", async () => {
@@ -244,6 +269,152 @@ describeIfDb("Organization plugin custom business logic (live Postgres)", () => 
       const [newUser] = await db.select().from(user).where(sql`lower(${user.email}) = ${email}`);
       const rows = await db.select().from(member).where(sql`${member.userId} = ${newUser.id}`);
       expect(rows.length).toBe(1);
+
+      // Exactly one call actually won the race (granted the membership +
+      // got a session cookie); the other must observe already_accepted, not
+      // silently succeed a second time -- today's version doesn't check the
+      // resolved *values*, only that both settled without throwing.
+      const statuses = [r1, r2].map((r) => (r.status === "fulfilled" ? r.value.status : "rejected")).sort();
+      expect(statuses).toEqual(["accepted", "already_accepted"]);
+    });
+
+    it("REGRESSION: concurrent accept vs. decline of the same invite never leaves a member row alongside a declined status", async () => {
+      const { org, organizer } = await makeOrgWithOrganizer();
+      const { generateMagicToken } = await import("./magicToken");
+      const { raw, hash } = generateMagicToken();
+      const email = `race-decline-${Math.random()}@example.edu`;
+      await db.insert(invitation).values({
+        organizationId: org.id,
+        email,
+        role: "member",
+        tokenHash: hash,
+        inviterId: organizer.id,
+        expiresAt: new Date(Date.now() + 100000),
+      });
+
+      const [acceptResult, declineResult] = await Promise.allSettled([acceptOrgInvite(raw, null), declineOrgInvite(raw, null)]);
+      expect(acceptResult.status).toBe("fulfilled");
+      expect(declineResult.status).toBe("fulfilled");
+      if (acceptResult.status !== "fulfilled" || declineResult.status !== "fulfilled") throw new Error("unreachable");
+
+      const [invite] = await db.select().from(invitation).where(sql`${invitation.tokenHash} = ${hash}`);
+      const memberRows = await db
+        .select()
+        .from(member)
+        .innerJoin(user, sql`${user.id} = ${member.userId}`)
+        .where(sql`lower(${user.email}) = ${email}`);
+
+      if (invite.status === "accepted") {
+        // Accept won the race.
+        expect(acceptResult.value.status).toBe("accepted");
+        expect(declineResult.value.status).toBe("already_accepted");
+        expect(memberRows.length).toBe(1);
+      } else {
+        // Decline won the race -- the never-reachable condition this test
+        // exists to catch is invite.status === "declined" with a member row
+        // present anyway.
+        expect(invite.status).toBe("declined");
+        expect(declineResult.value.status).toBe("declined");
+        expect(acceptResult.value.status).toBe("declined");
+        expect(memberRows.length).toBe(0);
+      }
+    });
+
+    it("decline: happy path flips status to declined", async () => {
+      const { org, organizer } = await makeOrgWithOrganizer();
+      const { generateMagicToken } = await import("./magicToken");
+      const { raw, hash } = generateMagicToken();
+      const email = `decline-${Math.random()}@example.edu`;
+      await db.insert(invitation).values({
+        organizationId: org.id,
+        email,
+        role: "member",
+        tokenHash: hash,
+        inviterId: organizer.id,
+        expiresAt: new Date(Date.now() + 100000),
+      });
+
+      const result = await declineOrgInvite(raw, null);
+      expect(result.status).toBe("declined");
+      const [row] = await db.select().from(invitation).where(sql`${invitation.tokenHash} = ${hash}`);
+      expect(row.status).toBe("declined");
+    });
+
+    it("decline: declining an already-declined invite is idempotent, not an error", async () => {
+      const { org, organizer } = await makeOrgWithOrganizer();
+      const { generateMagicToken } = await import("./magicToken");
+      const { raw, hash } = generateMagicToken();
+      await db.insert(invitation).values({
+        organizationId: org.id,
+        email: `decline-twice-${Math.random()}@example.edu`,
+        role: "member",
+        tokenHash: hash,
+        inviterId: organizer.id,
+        expiresAt: new Date(Date.now() + 100000),
+      });
+
+      expect((await declineOrgInvite(raw, null)).status).toBe("declined");
+      expect((await declineOrgInvite(raw, null)).status).toBe("declined"); // second decline, same outcome, not an error
+    });
+
+    it("decline: an already-accepted/revoked/expired invite reports its own status, not a false 'declined'", async () => {
+      const { org, organizer } = await makeOrgWithOrganizer();
+      const { generateMagicToken } = await import("./magicToken");
+
+      const acceptedToken = generateMagicToken();
+      await db.insert(invitation).values({
+        organizationId: org.id,
+        email: `already-accepted-${Math.random()}@example.edu`,
+        role: "member",
+        tokenHash: acceptedToken.hash,
+        inviterId: organizer.id,
+        expiresAt: new Date(Date.now() + 100000),
+        status: "accepted",
+      });
+      expect((await declineOrgInvite(acceptedToken.raw, null)).status).toBe("already_accepted");
+
+      const revokedToken = generateMagicToken();
+      await db.insert(invitation).values({
+        organizationId: org.id,
+        email: `already-revoked-${Math.random()}@example.edu`,
+        role: "member",
+        tokenHash: revokedToken.hash,
+        inviterId: organizer.id,
+        expiresAt: new Date(Date.now() + 100000),
+        status: "revoked",
+      });
+      expect((await declineOrgInvite(revokedToken.raw, null)).status).toBe("revoked");
+
+      const expiredToken = generateMagicToken();
+      await db.insert(invitation).values({
+        organizationId: org.id,
+        email: `already-expired-${Math.random()}@example.edu`,
+        role: "member",
+        tokenHash: expiredToken.hash,
+        inviterId: organizer.id,
+        expiresAt: new Date(Date.now() - 1000),
+      });
+      expect((await declineOrgInvite(expiredToken.raw, null)).status).toBe("expired");
+
+      expect((await declineOrgInvite("totally-made-up-garbage-token", null)).status).toBe("not_found");
+    });
+
+    it("decline: email mismatch when a different session is active", async () => {
+      const { org, organizer } = await makeOrgWithOrganizer();
+      const { generateMagicToken } = await import("./magicToken");
+      const { raw, hash } = generateMagicToken();
+      const inviteeEmail = `decline-mismatch-${Math.random()}@example.edu`;
+      await db.insert(invitation).values({
+        organizationId: org.id,
+        email: inviteeEmail,
+        role: "member",
+        tokenHash: hash,
+        inviterId: organizer.id,
+        expiresAt: new Date(Date.now() + 100000),
+      });
+
+      const result = await declineOrgInvite(raw, "someone-else@example.edu");
+      expect(result).toEqual({ status: "email_mismatch", invitedEmail: inviteeEmail });
     });
 
     it("revoke: happy path, idempotent-404 on a second revoke or a nonexistent id", async () => {

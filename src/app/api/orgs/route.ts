@@ -19,7 +19,8 @@ const RESERVED_ORG_SLUGS = new Set(["invites"]);
  * that hook ever runs (confirmed via source), so a hook-computed slug would
  * be too late to affect the collision check. This also remaps Better Auth's
  * native error codes/statuses (403/400) to this app's existing contract
- * (429/409), which its client-side form (NewOrgForm.tsx) already expects.
+ * (429/409), which its client-side callers (CreateOrgDialog.tsx) already
+ * expect.
  */
 export async function POST(request: NextRequest) {
   return withSession(async (session) => {

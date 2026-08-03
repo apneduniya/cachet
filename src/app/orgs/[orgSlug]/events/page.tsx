@@ -4,7 +4,6 @@ import { eq } from "drizzle-orm";
 import { getDb } from "../../../../db";
 import { event } from "../../../../db/schema";
 import { hasOrgMembership, requireSession, resolveOrgBySlug } from "../../../../lib/auth/requireMembership";
-import { LogoutButton } from "../../LogoutButton";
 import { NewEventForm } from "./NewEventForm";
 
 export const dynamic = "force-dynamic";
@@ -24,18 +23,8 @@ export default async function OrgEventsPage({ params }: { params: Promise<{ orgS
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <Link href="/orgs" className="text-xs text-gray-500 underline">
-            ← All organizations
-          </Link>
-          <h1 className="text-2xl font-semibold">{org.name} — Events</h1>
-          <Link href={`/orgs/${orgSlug}/members`} className="text-xs text-gray-500 underline">
-            Members
-          </Link>
-        </div>
-        <LogoutButton />
-      </div>
+      <h1 className="text-2xl font-semibold">Events</h1>
+      <p className="mt-1 text-sm text-muted-foreground">Every event {org.name} has run or is preparing.</p>
 
       <div className="mt-6">
         <NewEventForm orgSlug={orgSlug} />
