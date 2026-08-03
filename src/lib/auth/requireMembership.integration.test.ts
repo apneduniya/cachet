@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb, type Database } from "../../db";
-import { event, membership, organization, user } from "../../db/schema";
+import { event, member, organization, user } from "../../db/schema";
 import { hasEventMembership, hasOrgMembership } from "./requireMembership";
 
 const hasDb = !!process.env.DATABASE_URL;
@@ -19,7 +19,7 @@ describeIfDb("hasOrgMembership / hasEventMembership (live Postgres) -- the actua
 
   beforeEach(async () => {
     db = getDb();
-    await db.execute(sql`TRUNCATE TABLE organization_invite, membership, delivery, certificate, claim, stamp, participant, event, magic_token, "user", organization RESTART IDENTITY CASCADE`);
+    await db.execute(sql`TRUNCATE TABLE invitation, member, delivery, certificate, claim, stamp, participant, event, magic_token, "user", organization RESTART IDENTITY CASCADE`);
 
     const [a] = await db.insert(organization).values({ name: "Org A", slug: `org-a-${Math.random()}` }).returning();
     const [b] = await db.insert(organization).values({ name: "Org B", slug: `org-b-${Math.random()}` }).returning();
@@ -33,7 +33,7 @@ describeIfDb("hasOrgMembership / hasEventMembership (live Postgres) -- the actua
     organizerB = uB.id;
     memberA = uMember.id;
 
-    await db.insert(membership).values([
+    await db.insert(member).values([
       { organizationId: orgA, userId: organizerA, role: "organizer" },
       { organizationId: orgB, userId: organizerB, role: "organizer" },
       { organizationId: orgA, userId: memberA, role: "member" },
@@ -52,7 +52,7 @@ describeIfDb("hasOrgMembership / hasEventMembership (live Postgres) -- the actua
   });
 
   afterAll(async () => {
-    await db.execute(sql`TRUNCATE TABLE organization_invite, membership, delivery, certificate, claim, stamp, participant, event, magic_token, "user", organization RESTART IDENTITY CASCADE`);
+    await db.execute(sql`TRUNCATE TABLE invitation, member, delivery, certificate, claim, stamp, participant, event, magic_token, "user", organization RESTART IDENTITY CASCADE`);
   });
 
   it("THE regression test: an org-A organizer cannot touch org-B's event", async () => {
