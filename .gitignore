@@ -46,3 +46,4 @@ next-env.d.ts
 
 # real participant data from past events -- never belongs in git history
 /imports/
+.gstack/
