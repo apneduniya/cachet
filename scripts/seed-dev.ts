@@ -10,7 +10,7 @@
 import dotenv from "dotenv";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "../src/db";
-import { event, membership, organization, user } from "../src/db/schema";
+import { event, member, organization, user } from "../src/db/schema";
 import { upsertParticipants } from "../src/lib/participants/upsert";
 import { validateCsv } from "../src/lib/csv/validate";
 import { pxToPt } from "../src/lib/pdf/imageDimensions";
@@ -61,12 +61,12 @@ async function main() {
   }
 
   const [existingMembership] = await db
-    .select({ id: membership.id })
-    .from(membership)
-    .where(and(eq(membership.organizationId, org.id), eq(membership.userId, organizer.id)))
+    .select({ id: member.id })
+    .from(member)
+    .where(and(eq(member.organizationId, org.id), eq(member.userId, organizer.id)))
     .limit(1);
   if (!existingMembership) {
-    await db.insert(membership).values({ organizationId: org.id, userId: organizer.id, role: "organizer" });
+    await db.insert(member).values({ organizationId: org.id, userId: organizer.id, role: "organizer" });
   }
 
   const widthPx = 1000;

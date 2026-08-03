@@ -1,7 +1,5 @@
-import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 import { verifyClaimToken } from "../../../../lib/claims/service";
-import { setSessionCookie } from "../../../../lib/auth/session";
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token");
@@ -10,7 +8,7 @@ export async function GET(request: NextRequest) {
   const result = await verifyClaimToken(token);
   if (!result) return NextResponse.redirect(new URL("/login?error=invalid_or_expired", request.url));
 
-  setSessionCookie(await cookies(), result.sessionToken);
-
-  return NextResponse.redirect(new URL("/album", request.url));
+  const response = NextResponse.redirect(new URL("/album", request.url));
+  response.headers.set("set-cookie", result.sessionCookie);
+  return response;
 }

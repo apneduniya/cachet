@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { getDb } from "../../db";
 import { claim, magicToken, participant, user } from "../../db/schema";
 import { CLAIM_TOKEN_TTL_MINUTES, generateMagicToken, hashToken } from "../auth/magicToken";
-import { createSessionToken, type SessionPayload } from "../auth/session";
+import { mintSessionCookieForUserId } from "../auth/mintSession";
 
 /**
  * Generated fresh at send time (see scripts/worker.ts) — never stored
@@ -18,8 +18,7 @@ export async function createClaimToken(email: string): Promise<string> {
 }
 
 export interface VerifiedClaim {
-  sessionToken: string;
-  payload: SessionPayload;
+  sessionCookie: string;
   newlyClaimedCount: number;
 }
 
@@ -64,6 +63,6 @@ export async function verifyClaimToken(rawToken: string): Promise<VerifiedClaim 
     }
   }
 
-  const payload: SessionPayload = { userId: userRow.id, email: userRow.email };
-  return { sessionToken: await createSessionToken(payload), payload, newlyClaimedCount };
+  const sessionCookie = await mintSessionCookieForUserId(userRow.id);
+  return { sessionCookie, newlyClaimedCount };
 }

@@ -1,15 +1,20 @@
-import { cookies } from "next/headers";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { eq, sql } from "drizzle-orm";
 import { getDb } from "../../db";
 import { certificate, claim, event, organization, participant, stamp } from "../../db/schema";
-import { SESSION_COOKIE_NAME, verifySessionToken } from "../../lib/auth/session";
+import { auth } from "../../lib/auth/betterAuth";
 
 export default async function AlbumPage() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  const session = token ? await verifySessionToken(token) : null;
-  if (!session) redirect("/login?next=/album");
+  // Uniform auth check with organizer pages now (auth.api.getSession) --
+  // this used to read the session cookie directly, bypassing
+  // requireMembership.ts entirely, which would have broken the moment the
+  // old JWT session.ts was removed. Claim-derived and organizer-derived
+  // sessions are structurally identical to Better Auth, so one check works
+  // for both.
+  const result = await auth.api.getSession({ headers: await headers() });
+  if (!result?.user) redirect("/login?next=/album");
+  const session = { userId: result.user.id };
 
   const db = getDb();
   const rows = await db
