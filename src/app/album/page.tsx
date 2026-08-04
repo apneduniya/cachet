@@ -5,6 +5,17 @@ import { getDb } from "../../db";
 import { certificate, claim, event, organization, participant, stamp } from "../../db/schema";
 import { auth } from "../../lib/auth/betterAuth";
 
+// Per-user, session-scoped page -- same reasoning as /orgs and the organizer
+// pages. Beyond the correctness point (a prerendered album would bake one
+// user's claims into a static payload), `next build` cannot render this at
+// all: `auth.api` is a lazy Proxy whose first property access constructs the
+// Better Auth instance, which calls getDb() and throws "Missing required env
+// var: DATABASE_URL". That member access happens while evaluating the
+// getSession() call target, i.e. BEFORE the `await headers()` argument that
+// would otherwise bail out to dynamic rendering -- so the build fails
+// outright instead of degrading.
+export const dynamic = "force-dynamic";
+
 export default async function AlbumPage() {
   // Uniform auth check with organizer pages now (auth.api.getSession) --
   // this used to read the session cookie directly, bypassing
