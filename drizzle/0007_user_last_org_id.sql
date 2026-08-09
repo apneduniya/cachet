@@ -1,0 +1,11 @@
+-- Written by hand rather than via `drizzle-kit generate`, same reason as
+-- 0005_organization_plugin_tables.sql: the interactive rename-detection
+-- prompt requires a TTY this environment doesn't have.
+--
+-- lastOrgId: durable "last org visited" per user, so switching devices or
+-- clearing the cachet_last_org cookie (proxy.ts) doesn't lose this state --
+-- see resolvePostLoginDestination for the read order (DB column first,
+-- cookie as a same-device fallback). ON DELETE SET NULL: losing this pointer
+-- is just "show the /orgs picker once more", not worth blocking an org
+-- deletion over.
+ALTER TABLE "user" ADD COLUMN "last_org_id" text REFERENCES "public"."organization"("id") ON DELETE SET NULL;

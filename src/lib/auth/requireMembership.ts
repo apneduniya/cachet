@@ -1,9 +1,22 @@
 import { and, eq } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { getDb } from "../../db";
-import { event, membership, organization } from "../../db/schema";
-import { SESSION_COOKIE_NAME, verifySessionToken, type SessionPayload } from "./session";
+import { event, member, organization } from "../../db/schema";
+import { auth } from "./betterAuth";
+
+/**
+ * Deliberately just identity, no role and no org/membership info -- every
+ * org-scoped action still does a live per-request lookup against the
+ * `membership` table (see hasOrgMembership below) so a demotion/removal
+ * takes effect on the very next request, not whenever a session happens to
+ * expire. session.ts (the old stateless-JWT SessionPayload) is gone; this is
+ * its replacement, now backed by Better Auth's own DB-checked session.
+ */
+export interface SessionPayload {
+  userId: string;
+  email: string;
+}
 
 export class UnauthorizedError extends Error {}
 export class ForbiddenError extends Error {}
@@ -13,21 +26,19 @@ const ROLE_RANK: Record<MembershipRole, number> = { member: 0, organizer: 1 };
 
 /** Just "is there a valid session" -- no role/org check. There's no global role to check anymore; see SessionPayload's own comment. */
 export async function requireSession(): Promise<SessionPayload> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  const session = token ? await verifySessionToken(token) : null;
-  if (!session) throw new UnauthorizedError("Session required.");
-  return session;
+  const result = await auth.api.getSession({ headers: await headers() });
+  if (!result?.session || !result.user) throw new UnauthorizedError("Session required.");
+  return { userId: result.user.id, email: result.user.email };
 }
 
 /**
- * Live per-request lookup against the membership table -- never cached in
- * the JWT (see SessionPayload's own comment), so removing/demoting someone
- * takes effect on their very next request, not whenever their 30-day token
- * happens to expire. Exported (not just used internally) so this -- the
- * actual DB-level authorization decision -- is directly testable without
- * needing Next's request context (unlike requireSession, which calls
- * next/headers' cookies()).
+ * Live per-request lookup against Better Auth's `member` table -- never
+ * cached in the session (see SessionPayload's own comment), so
+ * removing/demoting someone takes effect on their very next request, not
+ * whenever their 30-day session happens to expire. Exported (not just used
+ * internally) so this -- the actual DB-level authorization decision -- is
+ * directly testable without needing Next's request context (unlike
+ * requireSession, which calls next/headers' headers()).
  *
  * Always runs on its own connection via getDb() -- if ever called from
  * inside a db.transaction() callback, it will NOT see that transaction's
@@ -36,11 +47,14 @@ export async function requireSession(): Promise<SessionPayload> {
 export async function hasOrgMembership(userId: string, organizationId: string, requiredRole: MembershipRole): Promise<boolean> {
   const db = getDb();
   const [row] = await db
-    .select({ role: membership.role })
-    .from(membership)
-    .where(and(eq(membership.organizationId, organizationId), eq(membership.userId, userId)))
+    .select({ role: member.role })
+    .from(member)
+    .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
     .limit(1);
-  return !!row && ROLE_RANK[row.role] >= ROLE_RANK[requiredRole];
+  // member.role is a free-form TEXT column in Better Auth's own schema (not a
+  // DB enum) -- the CHECK constraint in schema.ts guarantees it's one of
+  // MembershipRole's two values, so this cast is safe.
+  return !!row && ROLE_RANK[row.role as MembershipRole] >= ROLE_RANK[requiredRole];
 }
 
 /**
@@ -65,6 +79,31 @@ export async function resolveOrgBySlug(orgSlug: string): Promise<typeof organiza
   const db = getDb();
   const [org] = await db.select().from(organization).where(eq(organization.slug, orgSlug)).limit(1);
   return org ?? null;
+}
+
+export interface UserOrgSummary {
+  id: string;
+  name: string;
+  slug: string;
+  role: MembershipRole;
+}
+
+/**
+ * Every org the caller belongs to, role-narrowed to MembershipRole -- shared
+ * by the /orgs picker and the /orgs/[orgSlug] sidebar so the query and the
+ * role-narrowing can't drift between the two. Membership is the join
+ * condition itself, so "does this list contain slug X" already answers both
+ * "does org X exist" and "am I a member of it" in one query.
+ */
+export async function listUserOrgs(userId: string): Promise<UserOrgSummary[]> {
+  const db = getDb();
+  const orgs = await db
+    .select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(eq(member.userId, userId))
+    .orderBy(organization.name);
+  return orgs.map((o) => ({ ...o, role: o.role === "organizer" ? "organizer" : "member" }));
 }
 
 /** For handlers that resolve their own organizationId (e.g. list/create) rather than an existing eventId. Throws ForbiddenError, caught by withSession. */

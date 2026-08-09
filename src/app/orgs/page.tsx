@@ -1,11 +1,10 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { getDb } from "../../db";
-import { membership, organization } from "../../db/schema";
-import { requireSession } from "../../lib/auth/requireMembership";
-import { LogoutButton } from "./LogoutButton";
-import { NewOrgForm } from "./NewOrgForm";
+import { claim } from "../../db/schema";
+import { listUserOrgs, requireSession } from "../../lib/auth/requireMembership";
+import { ForcedOrgGate } from "./ForcedOrgGate";
+import { OrgPicker } from "./OrgPicker";
 
 // Without this, `next build` prerenders this list once at build time --
 // newly created orgs would never appear without a full redeploy. Same
@@ -16,38 +15,18 @@ export default async function OrgsPage() {
   const session = await requireSession().catch(() => null);
   if (!session) redirect("/login?next=/orgs");
 
-  const db = getDb();
-  const orgs = await db
-    .select({ id: organization.id, name: organization.name, slug: organization.slug, role: membership.role })
-    .from(membership)
-    .innerJoin(organization, eq(organization.id, membership.organizationId))
-    .where(eq(membership.userId, session.userId))
-    .orderBy(organization.name);
+  const orgs = await listUserOrgs(session.userId);
 
-  return (
-    <main className="mx-auto max-w-2xl px-4 py-10">
-      <div className="flex items-start justify-between gap-4">
-        <h1 className="text-2xl font-semibold">Your organizations</h1>
-        <LogoutButton />
-      </div>
+  if (orgs.length === 0) {
+    // Reached either via the login redirect (0 orgs + 0 claims -- claim
+    // holders are routed to /album instead, see resolvePostLoginDestination)
+    // or by direct/bookmarked navigation, which that redirect logic doesn't
+    // gate. A claim holder who navigates here on purpose still gets the
+    // forced gate (they may genuinely want to create an org) but also gets
+    // an always-available way back to their album -- see ForcedOrgGate.
+    const [anyClaim] = await getDb().select({ id: claim.id }).from(claim).where(eq(claim.userId, session.userId)).limit(1);
+    return <ForcedOrgGate hasClaims={!!anyClaim} />;
+  }
 
-      <div className="mt-6">
-        <NewOrgForm />
-      </div>
-
-      <ul className="mt-8 flex flex-col gap-3">
-        {orgs.map((o) => (
-          <li key={o.id}>
-            <Link href={`/orgs/${o.slug}/events`} className="block rounded-md border border-gray-200 p-4 hover:bg-gray-50">
-              <p className="font-medium">{o.name}</p>
-              <p className="text-xs text-gray-500">{o.role === "organizer" ? "Organizer" : "Member"}</p>
-            </Link>
-          </li>
-        ))}
-        {orgs.length === 0 && (
-          <p className="text-sm text-gray-500">You&rsquo;re not part of any organization yet — create one above.</p>
-        )}
-      </ul>
-    </main>
-  );
+  return <OrgPicker orgs={orgs} />;
 }

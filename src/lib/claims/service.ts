@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { getDb } from "../../db";
 import { claim, magicToken, participant, user } from "../../db/schema";
 import { CLAIM_TOKEN_TTL_MINUTES, generateMagicToken, hashToken } from "../auth/magicToken";
-import { createSessionToken, type SessionPayload } from "../auth/session";
+import { mintSessionCookieForUserId } from "../auth/mintSession";
 
 /**
  * Generated fresh at send time (see scripts/worker.ts) — never stored
@@ -18,9 +18,22 @@ export async function createClaimToken(email: string): Promise<string> {
 }
 
 export interface VerifiedClaim {
-  sessionToken: string;
-  payload: SessionPayload;
+  sessionCookie: string;
   newlyClaimedCount: number;
+}
+
+/**
+ * Thrown only after the claim(s) have already been linked to userRow (the
+ * magicToken is marked used and every unclaimed participant row for this
+ * email is now claimed) -- distinguishes "the mint itself failed" from a
+ * genuinely invalid/expired token so the route can respond usefully instead
+ * of surfacing an unhandled exception for a request that actually succeeded.
+ */
+export class ClaimSessionMintFailedError extends Error {
+  constructor(cause: unknown) {
+    super("Claim was linked, but minting a session failed.", { cause });
+    this.name = "ClaimSessionMintFailedError";
+  }
 }
 
 /**
@@ -46,7 +59,7 @@ export async function verifyClaimToken(rawToken: string): Promise<VerifiedClaim 
     .from(user)
     .where(sql`lower(${user.email}) = ${email}`)
     .limit(1);
-  const userRow = existingUser ?? (await db.insert(user).values({ email, role: "participant" }).returning())[0];
+  const userRow = existingUser ?? (await db.insert(user).values({ email }).returning())[0];
 
   const unclaimed = await db
     .select({ id: participant.id })
@@ -64,6 +77,10 @@ export async function verifyClaimToken(rawToken: string): Promise<VerifiedClaim 
     }
   }
 
-  const payload: SessionPayload = { userId: userRow.id, email: userRow.email };
-  return { sessionToken: await createSessionToken(payload), payload, newlyClaimedCount };
+  try {
+    const sessionCookie = await mintSessionCookieForUserId(userRow.id);
+    return { sessionCookie, newlyClaimedCount };
+  } catch (err) {
+    throw new ClaimSessionMintFailedError(err);
+  }
 }

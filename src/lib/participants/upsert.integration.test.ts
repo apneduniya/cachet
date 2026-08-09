@@ -18,7 +18,7 @@ describeIfDb("upsertParticipants (live Postgres)", () => {
   beforeEach(async () => {
     await db.execute(sql`TRUNCATE TABLE certificate, claim, stamp, participant, event, magic_token, "user", organization RESTART IDENTITY CASCADE`);
     const [org] = await db.insert(organization).values({ name: "Test Club", slug: `club-${Math.random()}` }).returning();
-    const [organizer] = await db.insert(user).values({ email: `org-${Math.random()}@example.edu`, role: "organizer" }).returning();
+    const [organizer] = await db.insert(user).values({ email: `org-${Math.random()}@example.edu` }).returning();
     const [evt] = await db
       .insert(event)
       .values({ organizationId: org.id, createdByUserId: organizer.id, name: "Test Event", slug: `evt-${Math.random()}` })

@@ -28,7 +28,7 @@ describeIfDb("generateDryRunSamples / invalidateDryRunApproval (live Postgres + 
     await db.execute(sql`TRUNCATE TABLE delivery, certificate, claim, stamp, participant, event, magic_token, "user", organization RESTART IDENTITY CASCADE`);
 
     const [org] = await db.insert(organization).values({ name: "Test Club", slug: `club-${Math.random()}` }).returning();
-    const [organizer] = await db.insert(user).values({ email: `org-${Math.random()}@example.edu`, role: "organizer" }).returning();
+    const [organizer] = await db.insert(user).values({ email: `org-${Math.random()}@example.edu` }).returning();
     organizerId = organizer.id;
 
     const storage = getObjectStorage();
